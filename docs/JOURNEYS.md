@@ -1,0 +1,103 @@
+# Dorsal interaction review
+
+The first useful result depends on why someone opens Dorsal. A returning owner may only need yesterday’s storage reading. Someone holding a Flipper wants to choose a task and see its result without picking up the phone again.
+
+This review applies Code with Beto’s [mobile UI](https://github.com/code-with-beto/skills/tree/246e0c74d8e5752987cf84f3f54b7c92a40f2218/plugins/code-with-beto/skills/cwb-mobile-ui), [onboarding](https://github.com/code-with-beto/skills/tree/246e0c74d8e5752987cf84f3f54b7c92a40f2218/plugins/code-with-beto/skills/cwb-onboarding) and [app icon](https://github.com/code-with-beto/skills/tree/246e0c74d8e5752987cf84f3f54b7c92a40f2218/plugins/code-with-beto/skills/app-icon) guidance. [QA](../QA.md) records release verification separately.
+
+## Dorsal 0.7.0 visual review
+
+The user should be able to switch tasks without losing their place. One background now stays behind all five pages. The brighter aqua sits at the upper left. A smaller amber glow sits at the lower right. Frosted buttons use a translucent fill and a soft reflection above the diffuse backdrop. This keeps the text sharp and avoids copying or blurring each frame. The 2 dp separation and rounded row groups carry over from 0.5.0.
+
+| Intent | What changed | What to verify |
+| --- | --- | --- |
+| Try the app with larger text | Compact layouts give the two setup actions priority over the device illustration. Brand names in the remote editor can wrap to a second row. | At 320 × 600 dp and double-size text, reach the demo and save a TV remote. |
+| Use the phone in landscape | Search and page actions share a row in Apps and History. Wide, short windows show each app icon beside its name. | At 680 × 270 dp, open a result, narrow the list and return to the previous query. |
+| Use split screen | Gutters shrink before the five 48 dp targets do. When the targets no longer fit, the dock scrolls. | Select Settings in a 240 dp window and return to Chat. Type a query after selecting a distant category. |
+| Use a keyboard or screen reader | Keyboard focus can move through the five tabs. Only the latest active answer is a live region. | Activate a tab with Enter. Opening an archive must not announce earlier replies as new ones. |
+| Use a local model | Custom accepts paths, spaces and Unicode model names. The form explains invalid fields even with no key. | Save a keyless model. Reload a normalized URL with a non-English gateway path. |
+| Choose a model without knowing its ID | The server list appears after editing the address or key. Search runs on the phone. Typing a model ID remains available. | Pause mid-address and verify that there is no request. Finish editing and choose a result. A trailing slash on the same destination keeps the key. Switching gateways clears it and the list. |
+| Install a new version | Settings shows the installed version, release source, download size, progress and a separate installation action. | Verify cancellation, a missing release, an invalid certificate and permission recovery. Recheck an unchanged download with a matching digest. Reopen a saved blueprint after an in-place upgrade. |
+| Move between pages | Pages slide a short distance and fade through a shared background. The dock selection follows the tap. Buttons retain their full hit areas. | Tap another tab before the first transition ends. Verify the correct page, highlighted icon and spoken selection. |
+| Compare a past reading with another page | Chat restores the reading position when the newest turn is unchanged. | Scroll to the oldest of twelve answers. Visit Forge and return. Send a new question and check the new answer is visible. |
+| Find an app outside the current filter | A search that matches an app in another category offers **Search all categories**. | Enter a title while a different category is selected. Widen the search and confirm that the title and results remain on screen. |
+| Use the Flipper as the main screen | Instructions on the phone follow the selection, pages and file review. Only meaningful demo actions are enabled. | Run a task, read a result, repeat it and return to the menu. Review a pinned blueprint without sending it. |
+| Check the device while another task runs | Health check waits for the task to finish. Leaving the page drops a queued request. | Stay on the page to see a new report. Repeat while leaving the page and check that no extra report is created. |
+| Reduce motion | A single clock moves only the two background layers. Android settings, focus and lifecycle govern it. | Pause and resume, rotate, enable Battery Saver and turn off animations. Buttons should still respond. |
+
+The [quality review](../QA.md) separates tests that ran from checks still requiring a physical phone, a Flipper or a live provider account.
+
+## Previous review for Dorsal 0.5.0
+
+The new middle button opens [Forge](FORGE.md). The dock keeps spoken labels, a filled selection and a 48 dp minimum target. List groups have 24 dp outside corners and 6 dp inside corners. Adjacent items have 2 dp of space. There are no divider strokes or outlines around the rows. Selected options have a checkmark and a tinted background. The compact dark-mode test measures the space between each device and provider row and checks all five tab targets.
+
+| Intent | Revised path | Verification |
+| --- | --- | --- |
+| Check a Flipper | Open Settings, tap Health check, pair when needed | Five readings in demo and a path back to chat |
+| Make a remote | Type a request in chat, review the chosen buttons and rename the file | LG power and mute saved, reopened and pinned |
+| Share a link | Start in Forge without pairing, edit a QR card and export it | The rendered QR decodes to the edited link after rotation |
+| Reuse a blueprint | Reopen the saved copy and pin it to the hardware menu | Two deliberate OK presses leave one result in phone chat |
+| Change the provider | Edit Custom, rotate the phone and return to the form | The in-memory draft survives. Replacing the URL clears its key |
+
+The visual review sampled 160 text and background combinations across the two themes. The lowest ratios were 5.20 to 1 in light mode and 6.32 to 1 in dark mode. Actual keyboard overlap, TalkBack, cutouts and device-specific contrast remain field checks.
+
+| Design | First | Revised | User experience | First | Revised |
+| --- | ---: | ---: | --- | ---: | ---: |
+| Identity and launcher | 20 | 20 | First use and permission recovery | 19 | 19 |
+| Hierarchy and spacing | 19 | 20 | Finding and resuming past work | 18 | 18 |
+| Chat, health, LCD and Forge legibility | 20 | 20 | Tools, apps and Forge | 19 | 20 |
+| Navigation and action cues | 19 | 20 | Choosing and editing a provider | 19 | 19 |
+| Screen size, text scaling and keyboard | 17 | 17 | Operating a physical Flipper | 15 | 15 |
+| **Total** | **95** | **97** | **Total** | **90** | **91** |
+
+The second pass separated the save and export icons, doubled the gap above the dock to 8 dp and placed filename errors directly on the filename field. Long pasted messages can now be shortened one character at a time. The provider form survives rotation without putting secrets in Android saved state.
+
+## Previous review for Dorsal 0.4.0
+
+**Design 95/100 · User experience 91/100.** Each score sums five judgments worth 20 points each. The same criteria were applied before and after revision. Deductions reflect visible friction and missing evidence for the journeys below.
+
+| Design | First | Revised | User experience | First | Revised |
+| --- | ---: | ---: | --- | ---: | ---: |
+| Identity and launcher | 20 | 20 | First use and permission recovery | 18 | 19 |
+| Hierarchy and spacing | 19 | 19 | Finding and resuming past work | 17 | 18 |
+| Chat, health report and LCD legibility | 19 | 20 | Finding tools and previewing apps | 18 | 20 |
+| Navigation and action cues | 18 | 19 | Choosing and editing a provider | 17 | 19 |
+| Screen size, text scaling and keyboard | 14 | 17 | Operating a physical Flipper | 15 | 15 |
+| **Total** | **90** | **95** | **Total** | **85** | **91** |
+
+The revised review covered 21 Android 15 app windows and the launcher sheet rendered with native Skia in Robolectric. Layouts included 390 × 844 dp, 320 × 600 dp at 1.4× text, 680 × 320 dp in landscape and 840 × 980 dp in dark mode. The first pass lacked a current landscape render. Find the generated images in `app/build/renders/`.
+
+### What worked
+
+- **Start a task.** Setup has one primary scan button. The permission screen offers Android settings, a retry and a return to setup. The demo shows how the Flipper’s selected task becomes a chat answer marked “From Flipper”.
+- **Find an answer.** The archive shows a date and device name. The offline test found an earlier answer by its contents with Bluetooth off, opened the matching thread and returned to the results. A health check separates the five readings and offers **View chat**.
+- **Explore without a device.** The Apps search has a visible empty state and a way to clear the query. Both the app detail dialog and a typed launch request produced an explicitly simulated response. The Tools screen describes the four immediate actions before execution.
+- **Recognize Dorsal.** The dolphin appears in the launcher, header and reply bubbles. Its nose and tail fit all 36 rendered combinations of circle, square and squircle masks, 48, 96 and 192 px sizes, day and night, and two sample themed palettes. The dark chat keeps the question, reading and follow-up actions visually distinct.
+
+**Contrast.** For each theme, the review compared body, detail and accent text with the base and four tab tints, body text with both chat bubbles and the primary label with its button. Adding the LCD brought the sample to 37 pairs. Using the [WCAG relative luminance calculation](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html), the lowest ratio was 5.17 to 1 for `#006286` on `#E7DBFF`. The amber LCD preview reached 9.61 to 1. These checks use the source colors and exclude overlays, disabled controls and the physical display.
+
+### What changed after the first pass
+
+| Priority | Friction | Result of the second review |
+| --- | --- | --- |
+| High | The compact setup hid **Try a demo** below the fold. The controls banner crowded the latest question. | Both setup choices fit in `compact.png`. The complete sample prompt and answer fit above the composer in `compact-chat.png` and `landscape-chat.png`. |
+| High | The title “How much space is left?” appeared directly above a later battery reading. | The multi-turn preview now says “Latest” in `chats.png`. Searching by storage value opened the matching answer without rerunning a check. |
+| Medium | An archived thread instructed the reader to connect a named Flipper without offering a path. | `saved-chat.png` now shows a **Connect Flipper Echo** button. The round trip still needs a paired device. |
+| Medium | Immediate checks and **All tools** shared a chevron. | `home.png` and `tools.png` now agree on the play symbol for checks. **All tools** retains a chevron. Distinct pictograms make the app grid easier to scan. |
+| Medium | A retained test preference affected the first provider-switch check. | Fresh settings show **On device**. All four provider journey tests passed, including custom URL validation, key clearing after an endpoint edit and reopening saved keyless settings. |
+
+**History retest.** Robolectric gave the activity and its view model different application data directories between tests. After the fixture seeded the same directory the view model reads, both archive tests passed in isolation. The demo test restored a draft in the correct thread and confirmed that leaving the demo removed temporary messages while preserving saved chats. The [release review](../QA.md) tracks the full test suite.
+
+### Remaining checks
+
+The custom provider save button sits close to the dock at the captured scroll position. Test it with a live keyboard and add bottom spacing if tapping feels crowded. Verify that a first-time user can identify the icon-only tabs and that TalkBack announces them correctly.
+
+The physical controls score is provisional. The phone preview shows selection, button hints and results. Device pairing, Momentum behavior, locked-phone operation and reconnects still need hardware verification.
+
+## Journeys to repeat on hardware
+
+| Intent | Path and acceptance check |
+| --- | --- |
+| Get a first answer | Deny Bluetooth permission, then choose **Back to setup → Try a demo → Check my Flipper**. Return to setup, scan, select a device and complete pairing. Verify the next reading comes from that device. |
+| Read or remove a saved answer | Start two chats with the same question on different devices. Restart offline, locate the right thread by device or message, then return to the search. Check that the draft survives, **New chat** preserves older turns and deletion requires confirmation. |
+| Use Momentum from the Flipper | Compare the reported firmware with device settings. Open **Flipper controls**, select a check and press OK while the phone is locked. Expect one result on both screens. Back should return to the menu and Back again should end the session. Interrupt the link mid-check and verify reconnection leaves the task idle. |
+| Use large text and TalkBack | Check focus order, spoken action names and touch targets of at least 48 dp. Rotate during a draft and confirm that the keyboard leaves the draft and Send visible. |

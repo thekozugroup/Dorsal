@@ -1,0 +1,352 @@
+package dev.dorsal
+
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.unit.*
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.common.BitMatrix
+import com.google.zxing.qrcode.QRCodeWriter
+import dev.dorsal.agent.Provider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private val ForgeType.icon get() = when (this) {
+    ForgeType.REMOTE -> Glyph.Remote
+    ForgeType.QR -> Glyph.Code
+    ForgeType.NFC -> Glyph.Tag
+}
+
+@Composable
+private fun SectionLabel(label: String) {
+    Text(label, Modifier.semantics { heading() }, fontSize = 19.sp, lineHeight = 25.sp,
+        letterSpacing = (-.35).sp, fontWeight = FontWeight.SemiBold)
+}
+
+@Composable
+internal fun ForgePage(model: DorsalModel, pair: () -> Unit, display: () -> Unit, active: Boolean = true) {
+    val forge = model.forge
+    val value = forge.draft
+    val focus = LocalFocusManager.current
+    var confirm by remember { mutableStateOf("") }
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) {
+        forge.export(it)
+    }
+    fun close() {
+        focus.clearFocus()
+        if (forge.dirty) confirm = "discard" else forge.close()
+    }
+    BackHandler(active && (value != null || forge.generating)) {
+        if (forge.generating) forge.stopGenerating() else if (!forge.busy) close()
+    }
+    if (value == null) {
+        ForgeHome(model)
+        return
+    }
+    fun saveFile() {
+        val name = forge.beginExport(model.settings) ?: return
+        try { export.launch(name) }
+        catch (_: Exception) { forge.export(null, failed = true) }
+    }
+    val activePin = forge.saved != null && forge.pinned == forge.saved
+    val running = model.screen != null || model.displayBusy
+    val locked = activePin && running
+    val result = remember(value) { runCatching { value.compile() } }
+    val file = result.getOrNull()
+    val badTitle = file == null && !ForgeFile.validTitle(value.title)
+    Row(Modifier.fillMaxWidth().heightIn(min = 68.dp), verticalAlignment = Alignment.CenterVertically) {
+        Round(Glyph.Back, "Close blueprint", ::close, enabled = !forge.busy)
+        Text("Blueprint", Modifier.weight(1f).padding(horizontal = 12.dp).semantics { heading() },
+            fontSize = 21.sp, lineHeight = 27.sp, fontWeight = FontWeight.SemiBold)
+        Round(Glyph.Save, "Export file", ::saveFile, enabled = !forge.busy && !model.saving && file != null)
+    }
+    val scroll = rememberScrollState()
+    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(top = 8.dp, bottom = 22.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        TextField(value.title, { if (it.length <= 30) forge.edit(value.copy(title = it)) },
+            Modifier.fillMaxWidth(), singleLine = true, label = { Text("File name") }, isError = badTitle,
+            suffix = { Text(".${value.type.extension}") }, enabled = !forge.busy,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done, autoCorrectEnabled = false),
+            keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+            shape = RoundedCornerShape(20.dp), colors = fieldColors())
+        if (badTitle) Feedback(result.exceptionOrNull()?.message ?: "Check the file name.", true)
+        if (value.type == ForgeType.REMOTE) RemoteEditor(value, !forge.busy, forge::edit)
+        else CardEditor(value, file, !badTitle, !forge.busy, forge::edit)
+        if (file == null && !badTitle && (value.type == ForgeType.REMOTE || value.content.isNotEmpty())) {
+            Feedback(result.exceptionOrNull()?.message ?: "Check the fields.", true)
+        }
+        if (file != null) Inspector(file)
+        ForgeStatus(forge)
+        if (locked) Text("Stop Flipper controls to change the pinned file.", color = detail)
+        val valid = file != null && !model.saving && !forge.busy
+        if (forge.dirty) Primary("Save blueprint", Glyph.Bookmark, valid && forge.ready && !locked) {
+            focus.clearFocus()
+            forge.save(model.settings)
+        }
+        val action = when {
+            running -> "View Flipper controls"
+            model.demo -> "Try sending in demo"
+            !model.online -> "Connect to send"
+            else -> "Send to Flipper"
+        }
+        val send = {
+            focus.clearFocus()
+            when {
+                running -> display()
+                !model.live -> pair()
+                else -> model.sendBlueprint()
+            }
+        }
+        val allowed = valid && !model.connecting && (!model.live || model.canSubmit)
+        if (forge.dirty) Secondary(send, Modifier.fillMaxWidth().heightIn(min = 52.dp),
+            enabled = allowed) { Text(action, fontSize = 16.sp) }
+        else Primary(action, Glyph.Flipper, allowed, send)
+        if (forge.saved != null && !forge.busy) {
+            Group {
+                if (!forge.dirty && !running) Option(Glyph.Pin, if (activePin) "Unpin from Flipper" else "Pin to Flipper",
+                    if (activePin) "Pinned for this phone session" else "Add to the physical controls menu") { forge.pin() }
+                Option(Glyph.Copy, "Duplicate blueprint") { forge.duplicate() }
+                if (!locked) Option(Glyph.Trash, "Delete blueprint") { confirm = "delete" }
+            }
+            if (activePin && !running && model.live && model.supportsDisplay && !forge.dirty) {
+                FrostButton(display, enabled = model.canSubmit) { Text("Open Flipper controls") }
+            }
+        }
+    }
+    if (confirm.isNotEmpty()) {
+        val deletion = confirm == "delete"
+        AlertDialog(onDismissRequest = { confirm = "" },
+            title = { Text(if (deletion) "Delete blueprint?" else "Discard changes?") },
+            text = { Text(if (deletion) "This removes the copy on your phone. Files on your Flipper stay in place."
+                else "You’ll lose the changes you haven’t saved on this phone.") },
+            confirmButton = { FrostButton({
+                confirm = ""
+                if (deletion) forge.delete() else forge.close()
+            }) { Text(if (deletion) "Delete" else "Discard", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { FrostButton({ confirm = "" }) { Text("Cancel") } })
+    }
+}
+
+@Composable
+private fun Feedback(text: String, error: Boolean = false) {
+    Text(text, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        fontSize = 14.sp, lineHeight = 20.sp, color = if (error) MaterialTheme.colorScheme.error else accent)
+}
+
+@Composable
+private fun ForgeStatus(studio: ForgeStudio) {
+    if (studio.busy) {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+        Feedback(studio.progress)
+        if (studio.generating) FrostButton(studio::stopGenerating) { Text("Cancel") }
+    }
+    if (studio.error.isNotBlank()) Feedback(studio.error, true)
+    if (studio.message.isNotBlank()) Feedback(studio.message)
+    if (!studio.ready && !studio.busy) FrostButton(studio::load) { Text("Reload blueprints") }
+}
+
+@Composable
+private fun ForgeHome(model: DorsalModel) {
+    val studio = model.forge
+    val focus = LocalFocusManager.current
+    val onPhone = model.demo || model.settings.provider == Provider.OFFLINE
+    val allowed = !studio.busy && !model.saving && studio.prompt.isNotBlank()
+    fun generate() {
+        if (!allowed) return
+        focus.clearFocus()
+        studio.generate(model.settings, model.demo)
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 72.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Forge", Modifier.weight(1f).semantics { heading() }, fontSize = 30.sp, lineHeight = 36.sp,
+                fontWeight = FontWeight.SemiBold, letterSpacing = (-.6).sp)
+            Dolphin(50.dp)
+        }
+        Text("What would you like to make?", fontSize = 21.sp, lineHeight = 27.sp,
+            fontWeight = FontWeight.Medium, letterSpacing = (-.4).sp)
+        Spacer(Modifier.height(12.dp))
+        Frost(Modifier.fillMaxWidth()) {
+            TextField(studio.prompt, { if (it.length <= 1000) studio.prompt = it },
+                Modifier.fillMaxWidth().semantics { contentDescription = "Forge request" },
+                placeholder = { Text("A Sony TV remote with power, volume and mute", color = detail) },
+                minLines = 2, maxLines = 4, enabled = !studio.busy,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { generate() }),
+                colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent, focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent))
+            Row(Modifier.padding(start = 16.dp, end = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (onPhone) "On device" else "Sends this request to ${model.settings.provider.title}",
+                    Modifier.weight(1f), fontSize = 14.sp, lineHeight = 19.sp, color = detail)
+                Round(Glyph.Arrow, "Create blueprint", ::generate, filled = true, enabled = allowed)
+            }
+        }
+        ForgeStatus(studio)
+        Spacer(Modifier.height(24.dp))
+        SectionLabel("Start with a template")
+        Spacer(Modifier.height(10.dp))
+        Group {
+            for (type in ForgeType.entries) {
+                val info = when (type) {
+                    ForgeType.REMOTE -> "Samsung, LG or Sony"
+                    ForgeType.QR -> "Display a message or link"
+                    ForgeType.NFC -> "Share a note with a tap"
+                }
+                Option(type.icon, type.label, info) {
+                    focus.clearFocus()
+                    studio.open(ForgeDraft.template(type))
+                }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+        SectionLabel("Saved blueprints")
+        Spacer(Modifier.height(10.dp))
+        if (studio.items.isEmpty()) {
+            if (studio.ready) Text("Your saved designs will appear here, even when you’re offline.",
+                color = detail, fontSize = 15.sp, lineHeight = 21.sp)
+        } else Group {
+            for (item in studio.items) {
+                val subtitle = item.draft.type.label + if (studio.pinned == item) " · Pinned" else ""
+                Option(item.draft.type.icon, item.draft.title, subtitle) {
+                    focus.clearFocus()
+                    studio.open(item.draft, item)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoteEditor(draft: ForgeDraft, enabled: Boolean, edit: (ForgeDraft) -> Unit) {
+    val profile = draft.profile
+    val large = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.4f
+    FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (tv in TvProfile.entries) {
+            val active = tv == profile
+            val fit = if (large) Modifier else Modifier.weight(if (tv == TvProfile.SAMSUNG) 1.45f else 1f)
+            Box(fit.sizeIn(minHeight = 48.dp, minWidth = 48.dp)
+                .frosted(if (active) FrostTone.ACTION else FrostTone.CONTROL)
+                .selectable(active, enabled, Role.RadioButton) {
+                    edit(draft.copy(profile = tv, title = if (draft.title == "${profile.label} TV") "${tv.label} TV" else draft.title))
+                }.padding(vertical = 8.dp, horizontal = if (large) 10.dp else 4.dp), contentAlignment = Alignment.Center) {
+                Text(tv.label, fontSize = 15.sp, color = if (active) MaterialTheme.colorScheme.onPrimary else ink,
+                    fontWeight = FontWeight.Medium)
+            }
+        }
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        SectionLabel("Buttons")
+        Spacer(Modifier.weight(1f))
+        FrostButton({ edit(draft.copy(buttons = if (draft.buttons.size == profile.buttons.size) emptyList()
+            else profile.buttons)) }, enabled = enabled) {
+            Text(if (draft.buttons.size == profile.buttons.size) "Clear all" else "Select all")
+        }
+    }
+    Group {
+        profile.buttons.forEach { label ->
+            val active = label in draft.buttons
+            Row(Modifier.fillMaxWidth().groupItem(selected = active).heightIn(min = 48.dp)
+                .toggleable(active, enabled, Role.Checkbox) {
+                    val next = if (active) draft.buttons - label else draft.buttons + label
+                    edit(draft.copy(buttons = profile.buttons.filter { it in next }))
+                }.padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(label, Modifier.weight(1f))
+                if (active) Mark(Glyph.Check, accent, 20.dp)
+            }
+        }
+    }
+}
+
+internal fun qrMatrix(content: String): BitMatrix = QRCodeWriter().encode(
+    content, BarcodeFormat.QR_CODE, 1, 1, mapOf(EncodeHintType.MARGIN to 4)
+)
+
+@Composable
+private fun CardEditor(draft: ForgeDraft, file: ForgeFile?, validTitle: Boolean, enabled: Boolean, edit: (ForgeDraft) -> Unit) {
+    val focus = LocalFocusManager.current
+    val qr = draft.type == ForgeType.QR
+    TextField(draft.content, {
+        if (it.length <= 256 || it.length < draft.content.length) edit(draft.copy(content = it))
+    },
+        Modifier.fillMaxWidth(), label = { Text("Text or HTTPS link") },
+        singleLine = true, shape = RoundedCornerShape(20.dp), colors = fieldColors(),
+        enabled = enabled, isError = file == null && draft.content.isNotEmpty() && validTitle,
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }))
+    Text("${draft.content.encodeToByteArray().size} of 128 bytes · " + if (qr) "Printable ASCII" else "UTF-8",
+        color = detail, fontSize = 14.sp, lineHeight = 20.sp)
+    if (!qr && draft.content.any { it.code > 127 }) {
+        Text("Phones can read this text. Your Flipper may show the note in hexadecimal.",
+            color = detail, fontSize = 14.sp, lineHeight = 20.sp)
+    }
+    if (file == null) return
+    if (qr) {
+        val bitmap by produceState<BitMatrix?>(null, draft.content) {
+            value = null
+            value = withContext(Dispatchers.Default) { qrMatrix(draft.content) }
+        }
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            val matrix = bitmap
+            Spacer(Modifier.size(188.dp).clip(RoundedCornerShape(20.dp)).background(Color.White)
+                .semantics { contentDescription = "QR preview" }.drawWithCache {
+                    val shape = Path()
+                    if (matrix != null) {
+                        val unit = (size.minDimension / matrix.width).toInt().coerceAtLeast(1)
+                        val start = ((size.minDimension - matrix.width * unit) / 2).toInt()
+                        for (y in 0 until matrix.height) for (x in 0 until matrix.width) if (matrix[x, y]) {
+                            val left = (start + x * unit).toFloat()
+                            val top = (start + y * unit).toFloat()
+                            shape.addRect(Rect(left, top, left + unit, top + unit))
+                        }
+                    }
+                    onDrawBehind { drawPath(shape, Color.Black) }
+                })
+        }
+        Text("Open the QRCode app on your Flipper to display this file.", color = detail, fontSize = 14.sp, lineHeight = 20.sp)
+    } else {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+            .background(Brush.linearGradient(listOf(Color(0xff183a52), Color(0xff175969)))).padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            Mark(Glyph.Tag, Color.White, 30.dp)
+            Text(draft.content, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+@Composable
+private fun Inspector(file: ForgeFile) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    Group(Modifier.animateContentSize(tween(190))) {
+        Option(Glyph.Report, "File preview", "${file.path} · ${file.size} B") { open = !open }
+        if (open) {
+            Text(file.text, Modifier.fillMaxWidth().groupItem().padding(16.dp),
+                fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp)
+        }
+    }
+}

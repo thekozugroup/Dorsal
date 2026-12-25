@@ -1,0 +1,532 @@
+package dev.dorsal
+
+import android.app.Application
+import androidx.compose.runtime.*
+import androidx.lifecycle.viewModelScope
+import dev.dorsal.agent.*
+import dev.dorsal.wire.Key
+import dev.dorsal.wire.Query
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+
+internal data class Exchange(
+    val id: Long,
+    val prompt: String,
+    val reply: String,
+    val tasks: List<Task>,
+    val fromDevice: Boolean = false
+)
+
+private class DisplayStopped : Exception()
+private class ReturnToMenu : Exception()
+private class BlueprintChanged : Exception()
+
+/** Main-thread input ordering. A burst of presses can arrive in a single BLE packet, or
+ * while the phone is still writing the 1,024-byte review frame. Never treat one of those
+ * presses as confirmation of a filename the Flipper hasn't received yet. */
+internal class DisplayKeys(private val blueprint: Blueprint?) {
+    data class Press(val key: Key, val number: Long)
+
+    val events = Channel<Press>(12)
+    private var latest = 0L
+    private var lastBack = 0L
+    private var reviewCutoff = Long.MAX_VALUE
+
+    fun offer(key: Key): Boolean {
+        val press = Press(key, ++latest)
+        if (key == Key.BACK || key == Key.LEFT) lastBack = latest
+        return events.trySend(press).isSuccess
+    }
+
+    fun reviewShown() { reviewCutoff = latest }
+    fun cancelled(press: Press) = lastBack > press.number
+    fun mayConfirm(press: Press) = press.key == Key.OK && press.number > reviewCutoff && !cancelled(press)
+    fun stillPinned(current: Blueprint?) = blueprint != null && current == blueprint
+}
+
+internal class DorsalModel(private val app: Application) : LinkModel(app) {
+    val book = ChatBook(app)
+    val updates by lazy { UpdateController(app, viewModelScope) }
+    internal var discovery = ModelDiscovery()
+    private var thread = ChatBook.newId()
+    private val drafts = mutableMapOf<String, String>()
+    var health by mutableStateOf<Exchange?>(null)
+        private set
+    private val preferences = Preferences(app)
+    private val planner = RemotePlanner()
+    private val agent = PhoneAgent(planner)
+    val forge = ForgeStudio(app, viewModelScope, planner) { settingsDraft }
+    private var rpc: RpcSession? = null
+    private var transport: Gatt? = null
+    private var request: Job? = null
+    private var sequence = 0L
+    private var display: Job? = null
+    private var keys: DisplayKeys? = null
+    private var exitRequested = false
+    private var backRequested = false
+    private var lastAddress: String? = null
+    private var userPin = emptyList<Task>()
+    var settings by mutableStateOf(AgentSettings())
+        private set
+    // A provider form can contain credentials. Keep it in the ViewModel, never a saved-state Bundle.
+    var settingsDraft by mutableStateOf<AgentSettings?>(null)
+    var saving by mutableStateOf(true)
+        private set
+    var settingsError by mutableStateOf("")
+        private set
+    var demo by mutableStateOf(false)
+        private set
+    var messages by mutableStateOf(listOf<Exchange>())
+        private set
+    var draft by mutableStateOf("")
+    var pending by mutableStateOf<String?>(null)
+        private set
+    var pin by mutableStateOf(listOf<Task>())
+        private set
+    var screen by mutableStateOf<ByteArray?>(null)
+        private set
+    var screenLabel by mutableStateOf("")
+        private set
+    var screenGuide by mutableStateOf(ControlGuide.MENU)
+        private set
+    var displayBusy by mutableStateOf(false)
+        private set
+    var displayMessage by mutableStateOf("")
+        private set
+    var protocol by mutableStateOf("")
+        private set
+    val live get() = online || demo
+    val supportsDisplay get() = demo || supportsButtons(protocol)
+    val canSubmit get() = live && pending == null && !displayBusy && !saving && !book.deleting && !forge.sending
+
+    fun containsKeyIn(value: String) = settings.containsKeyIn(value) || settingsDraft?.containsKeyIn(value) == true
+
+    init {
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) { runCatching { preferences.load() to preferences.pinned() } }
+            saved.onSuccess { (setting, tasks) ->
+                settings = setting
+                userPin = tasks
+                if (!demo) pin = tasks
+            }.onFailure { settingsError = "Couldn’t read your settings. Choose a provider again." }
+            saving = false
+        }
+        viewModelScope.launch { DisplayService.stopRequested.collect { endDisplay() } }
+    }
+
+    fun save(config: AgentSettings, done: () -> Unit) {
+        if (saving || pending != null || forge.generating) return
+        val form = settingsDraft
+        saving = true
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) { runCatching { preferences.save(config) } }
+            saving = false
+            if (saved.isSuccess) {
+                fun sensitive(value: String) = containsKeyIn(value) || config.containsKeyIn(value)
+                if (sensitive(draft)) draft = ""
+                drafts.values.removeAll(::sensitive)
+                if (sensitive(forge.prompt)) forge.prompt = ""
+                settings = config
+                settingsError = ""
+                if (settingsDraft == form) {
+                    settingsDraft = null
+                    done()
+                }
+            } else settingsError = "Couldn’t save on this phone. Try again or use on-device mode."
+        }
+    }
+
+    override suspend fun onReady(link: Gatt) {
+        val channel = RpcSession(BlePort(link))
+        transport = link
+        rpc = channel
+        channel.open(viewModelScope)
+        protocol = try {
+            val version = channel.query(Query.VERSION)
+            "${version["major"]}.${version["minor"]}"
+        } catch (_: DeviceStatus) { "" }
+        if (lastAddress != current?.address) clear()
+        book.bind(current?.address)
+        lastAddress = current?.address
+        displayMessage = ""
+    }
+
+    override fun onLost() {
+        forge.disconnected()
+        book.bind(null)
+        health = null
+        pending?.let { text ->
+            if (!demo) record(text, "Connection interrupted. Check the result before trying again.",
+                emptyList(), displayBusy)
+        }
+        request?.cancel()
+        request = null
+        pending = null
+        display?.cancel()
+        display = null
+        keys?.events?.close()
+        keys = null
+        if (screen != null || displayBusy) {
+            displayMessage = "Display closed. Start it again when connected."
+            if (!demo) DisplayService.stop(app)
+        }
+        screen = null
+        displayBusy = false
+        rpc?.dispose()
+        rpc = null
+        transport = null
+        protocol = ""
+    }
+
+    fun sample(enable: Boolean) {
+        if (demo == enable) return
+        forge.stopGenerating()
+        disconnect()
+        demo = enable
+        if (!demo) book.leaveDemo()
+        pin = if (demo) emptyList() else userPin
+        clear()
+        displayMessage = ""
+    }
+
+    fun clear() {
+        thread = ChatBook.newId()
+        messages = emptyList()
+        draft = ""
+        drafts.clear()
+    }
+
+    fun newChat() {
+        if (pending != null || messages.isEmpty()) return
+        drafts[thread] = draft
+        thread = ChatBook.newId()
+        messages = emptyList()
+        draft = ""
+    }
+
+    fun sameDevice(chat: ChatSummary): Boolean = if (demo) chat.token == ChatBook.DEMO
+        else online && chat.token.isNotBlank() && chat.token == book.deviceToken
+
+    fun resumeChat(): Boolean {
+        val item = book.selected ?: return false
+        if (!sameDevice(item) || !canSubmit || book.transcript.isEmpty()) return false
+        if (thread != item.id) {
+            drafts[thread] = draft
+            thread = item.id
+            messages = book.transcript
+            sequence = maxOf(sequence, messages.maxOf { it.id })
+            draft = drafts.remove(thread).orEmpty()
+        }
+        book.dismiss()
+        return true
+    }
+
+    fun deleteChat(id: String?, done: () -> Unit) {
+        if (pending != null) return
+        book.remove(id) {
+            if (id == null || thread == id) {
+                thread = ChatBook.newId()
+                messages = emptyList()
+                draft = ""
+                health = null
+            }
+            if (id == null) drafts.clear() else drafts.remove(id)
+            done()
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        book.close()
+    }
+
+    fun changePin(tasks: List<Task>) {
+        if (screen != null || displayBusy) return
+        pin = tasks.filter { it.isCheck }.distinct()
+        if (!demo) {
+            userPin = pin
+            preferences.pin(pin)
+        }
+    }
+
+    private fun record(question: String, answer: String, tasks: List<Task>, physical: Boolean) {
+        val item = Exchange(++sequence, question, answer, tasks, physical)
+        messages = messages.takeLast(199) + item
+        if (tasks == listOf(Task.SUMMARY) || question == "Health check") health = item
+        book.append(thread, current, demo, item)
+    }
+
+    private fun newChecks(physical: Boolean = false): suspend (Task) -> CheckResult {
+        if (demo) return { example(it) }
+        val channel = rpc ?: throw LinkError("Disconnected")
+        fun checkpoint() {
+            if (rpc !== channel) throw LinkError("Disconnected")
+            if (physical && exitRequested) throw DisplayStopped()
+            if (physical && backRequested) throw ReturnToMenu()
+        }
+        val readings = Health(query = {
+            checkpoint()
+            channel.query(it)
+        })
+        return { task ->
+            checkpoint()
+            when {
+                task == Task.SAVE_REPORT -> saveReport(channel, ::checkpoint)
+                !task.isCheck -> utility(task, app, channel)
+                else -> readings.check(task)
+            }
+        }
+    }
+
+    fun forgeFromChat(text: String) {
+        if (!canSubmit || forge.busy) return
+        if (containsKeyIn(text)) {
+            ask(text)
+            return
+        }
+        forge.prompt = text
+        val hasEdits = forge.dirty
+        forge.generate(settings, demo)
+        val result = if (hasEdits) "Save or close the current blueprint. Your new request is waiting in Forge."
+            else "Opened Forge. Review the blueprint there before sending it."
+        record(text, result, emptyList(), false)
+    }
+
+    fun sendBlueprint() {
+        if (canSubmit && screen == null) forge.send(settings, demo, rpc)
+    }
+
+    fun ask(question: String, direct: List<Task> = emptyList()) {
+        val text = question.trim()
+        if (!canSubmit || text.isBlank()) return
+        if (containsKeyIn(text)) {
+            record("Question removed", "Your API key belongs in Settings. Ask again without the key.", emptyList(), false)
+            return
+        }
+        pending = text
+        request = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val used = mutableListOf<Task>()
+            try {
+                val launch = if (direct.isEmpty()) catalogCommand(text) else null
+                val answer = if (launch != null) {
+                    when {
+                        demo -> "Demo only. Dorsal would open ${launch.title} on your Flipper."
+                        screen != null -> "Stop Flipper controls before opening an app."
+                        else -> launchCatalogApp(rpc ?: throw LinkError("Disconnected"), launch)
+                    }
+                } else {
+                    val check = newChecks()
+                    suspend fun perform(task: Task): String {
+                        val result = check(task)
+                        used.add(result.task)
+                        return result.text
+                    }
+                    if (direct.isEmpty()) agent.ask(text, if (demo) AgentSettings() else settings, ::perform)
+                    else agent.runSelected(direct, ::perform)
+                }
+                ensureActive()
+                record(text, answer, used.toList(), false)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                record(text, "Couldn’t finish. Check your Flipper and the Bluetooth connection.", emptyList(), false)
+            } finally {
+                if (request === coroutineContext.job) {
+                    pending = null
+                    request = null
+                }
+            }
+        }
+        request?.start()
+    }
+
+    fun cancelQuestion() {
+        val prompt = pending ?: return
+        if (displayBusy) return
+        pending = null
+        val job = request
+        request = null
+        val action = localShortcut(prompt) != null || catalogCommand(prompt) != null
+        record(prompt, if (action) "Stopped waiting. Check the result before trying again." else "Stopped",
+            emptyList(), false)
+        job?.cancel()
+    }
+
+    fun demoKey(key: Key) {
+        if (demo) acceptKey(key)
+    }
+
+    private fun acceptKey(key: Key) {
+        if (screen == null || exitRequested) return
+        if (displayBusy && (key == Key.OK || key == Key.RIGHT)) return
+        val back = key == Key.BACK || key == Key.LEFT
+        if (displayBusy && back) backRequested = true
+        if (keys?.offer(key) == false && back) endDisplay()
+    }
+
+    fun endDisplay() {
+        exitRequested = true
+        keys?.events?.close()
+    }
+
+    fun startDisplay() {
+        if (!canSubmit || !supportsDisplay || screen != null || display?.isActive == true) return
+        displayMessage = ""
+        displayBusy = true
+        val blueprint = forge.pinned
+        val menu = Pocket(pin, blueprint?.draft?.compile())
+        val channel = rpc
+        val link = transport
+        val queue = DisplayKeys(blueprint)
+        keys = queue
+        exitRequested = false
+        backRequested = false
+        display = viewModelScope.launch {
+            var started = false
+            try {
+                if (!demo) DisplayService.start(app)
+                val initial = menu.frame()
+                channel?.startScreen(initial)
+                started = true
+                screen = initial
+                screenLabel = menu.description
+                screenGuide = menu.guide
+                channel?.onButton = ::acceptKey
+                displayBusy = false
+                for (press in queue.events) {
+                    if (exitRequested) break
+                    val key = press.key
+                    if (menu.reviewing && key == Key.OK && !queue.mayConfirm(press)) continue
+                    when (val action = menu.input(key)) {
+                        Pocket.Action.Exit -> break
+                        Pocket.Action.Ignore -> Unit
+                        Pocket.Action.Draw -> if (menu.reviewing) {
+                            // Unlike navigation, a review frame must never be coalesced away.
+                            show(channel, menu)
+                            queue.reviewShown()
+                            continue
+                        }
+                        is Pocket.Action.Deploy -> {
+                            if (pending != null || forge.busy) menu.sent(listOf("Phone busy", "Try again"))
+                            else {
+                                displayBusy = true
+                                val prompt = "Forge ${action.file.name}"
+                                pending = prompt
+                                backRequested = queue.cancelled(press)
+                                fun beforeWrite() {
+                                    if (exitRequested) throw DisplayStopped()
+                                    if (backRequested) throw ReturnToMenu()
+                                    if (forge.busy || !queue.stillPinned(forge.pinned) || saving ||
+                                        containsKeyIn(action.file.name) ||
+                                        containsKeyIn(blueprint?.draft?.content.orEmpty())) throw BlueprintChanged()
+                                }
+                                try {
+                                    show(channel, menu)
+                                    beforeWrite()
+                                    if (demo) {
+                                        menu.sent(listOf("Demo only", "No file written"))
+                                        record(prompt, "Demo only. No file was written.", emptyList(), true)
+                                    }
+                                    else {
+                                        val destination = requireNotNull(channel).sendForge(action.file, ::beforeWrite)
+                                        menu.sent(listOf("File verified", action.file.name))
+                                        record(prompt, "Verified on your Flipper. $destination", emptyList(), true)
+                                    }
+                                } catch (_: ReturnToMenu) {
+                                    // The Back press is in the input queue.
+                                } catch (_: BlueprintChanged) {
+                                    menu.sent(listOf("Blueprint changed", "Restart controls"))
+                                } catch (issue: ForgeTransferError) {
+                                    if (keys === queue) record(prompt, issue.message, emptyList(), true)
+                                    menu.sent(if ("already exists" in issue.message) listOf("File exists", "Rename on phone")
+                                        else listOf("Not verified", "Check SD card"))
+                                } finally {
+                                    if (keys === queue) {
+                                        pending = null
+                                        displayBusy = false
+                                    }
+                                }
+                            }
+                        }
+                        is Pocket.Action.Run -> {
+                            if (pending != null) {
+                                menu.finish(listOf(CheckResult(Task.LINK, "", listOf("Phone is busy", "OK to retry"))))
+                            } else {
+                                displayBusy = true
+                                backRequested = queue.cancelled(press)
+                                val question = menu.title
+                                pending = question
+                                show(channel, menu)
+                                try {
+                                    if (exitRequested) break
+                                    if (backRequested) throw ReturnToMenu()
+                                    val check = newChecks(physical = true)
+                                    val results = action.tasks.map { check(it) }
+                                    if (exitRequested && action.tasks.all { it.isCheck }) break
+                                    menu.finish(results)
+                                    record(question, results.joinToString("\n\n") { it.text }, action.tasks, true)
+                                } catch (_: ReturnToMenu) {
+                                    // A queued Back press will draw the menu. Skip the remaining reads.
+                                } finally {
+                                    if (keys === queue) {
+                                        pending = null
+                                        displayBusy = false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (!exitRequested && queue.events.isEmptyForDisplay()) show(channel, menu)
+                }
+            } catch (_: DisplayStopped) {
+                // The in-flight request finished. No later checks or chat entries are started.
+            } catch (e: DeviceStatus) {
+                displayMessage = if (e.code == 19) "The display is in use. Close other Flipper apps and try again."
+                                 else "Display unavailable on this firmware (${e.code})."
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                displayMessage = "Couldn’t update the display. Reconnect and try again."
+            } finally {
+                if (keys === queue) {
+                    displayBusy = true
+                    channel?.onButton = null
+                    if (started && channel != null && isActive) {
+                        try { channel.stopScreen() }
+                        catch (e: Exception) {
+                            if (e !is DeviceStatus || e.code != 20) link?.close("Display stopped")
+                        }
+                    }
+                    if (keys === queue) {
+                        queue.events.close()
+                        keys = null
+                        screen = null
+                        if (request?.isActive != true) pending = null
+                        displayBusy = false
+                        if (channel != null) DisplayService.stop(app)
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun show(channel: RpcSession?, menu: Pocket) {
+        val frame = menu.frame()
+        if (screen.contentEquals(frame)) return
+        channel?.draw(frame)
+        screenLabel = menu.description
+        screenGuide = menu.guide
+        screen = frame
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+private fun Channel<DisplayKeys.Press>.isEmptyForDisplay() = isEmpty
+
+internal fun supportsButtons(version: String): Boolean {
+    val parts = version.split('.')
+    if (parts.size != 2) return false
+    val major = parts[0].toIntOrNull() ?: return false
+    val minor = parts[1].toIntOrNull() ?: return false
+    return (major > 0 && minor >= 0) || (major == 0 && minor >= 22)
+}

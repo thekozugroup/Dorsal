@@ -1,0 +1,289 @@
+package dev.dorsal
+
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+
+import android.content.Intent
+import android.provider.Settings as AndroidSettings
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.*
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.unit.*
+import dev.dorsal.agent.*
+
+private const val KEY_IN_ADDRESS = "Remove the API key from the address."
+private const val KEY_IN_MODEL = "Remove the API key from the model ID."
+private const val MODEL_LENGTH = "Use a model ID of 160 characters or fewer."
+
+@Composable
+private fun Section(title: String) {
+    Text(title, Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold, fontSize = 19.sp)
+}
+
+@Composable
+internal fun Settings(model: DorsalModel, home: () -> Unit, pair: () -> Unit, device: () -> Unit,
+                      health: () -> Unit, history: () -> Unit, leave: () -> Unit, updates: () -> Unit,
+                      active: Boolean = true) {
+    val context = LocalContext.current
+    val focus = LocalFocusManager.current
+    var forget by remember { mutableStateOf(false) }
+    val current = model.settings
+    val form = model.settingsDraft ?: current
+    val (provider, name, key, address) = form
+    // Keep only error flags across page changes. Never retain an oversized paste or save a truncated key.
+    var addressError by rememberSaveable(provider) { mutableStateOf<String?>(null) }
+    var modelError by rememberSaveable(provider) { mutableStateOf<String?>(null) }
+    var keyCleared by rememberSaveable(provider) { mutableStateOf(false) }
+    var keyTooLong by rememberSaveable(provider) { mutableStateOf(false) }
+    // A pause in the middle of typing is not a completed endpoint or credential.
+    var editingAddress by remember(provider) { mutableStateOf(false) }
+    var editingKey by remember(provider) { mutableStateOf(false) }
+    var editedHere by remember(provider, active) { mutableStateOf(false) }
+    fun edit(change: AgentSettings.() -> AgentSettings) {
+        if (!model.saving) model.settingsDraft = (model.settingsDraft ?: model.settings).change()
+    }
+    // The user may have put the key in a plain field before typing it in the password field.
+    // Scrub those copies before dropping the only in-memory reference used to detect them.
+    fun AgentSettings.replaceKey(next: String): AgentSettings {
+        if (this.key.isBlank() || next == this.key || (editingKey && next.startsWith(this.key))) return copy(key = next)
+        val inAddress = containsKeyIn(endpoint) || containsKeyIn(customUrl(endpoint).orEmpty())
+        val inModel = containsKeyIn(this.model)
+        if (inAddress) addressError = KEY_IN_ADDRESS
+        if (inModel) modelError = KEY_IN_MODEL
+        return copy(key = next, endpoint = if (inAddress) "" else endpoint, model = if (inModel) "" else this.model)
+    }
+    val local = provider == Provider.OFFLINE
+    val custom = provider == Provider.CUSTOM
+    val url = remember(address) { if (address.isBlank()) null else customUrl(address) }
+    val secret = key.trim()
+    val modelId = name.trim()
+    fun containsKey(value: String) = form.containsKeyIn(value) || current.containsKeyIn(value)
+    val keyInAddress = custom && (containsKey(address) || containsKey(url.orEmpty()))
+    val keyIssue = when {
+        keyTooLong -> "Use an API key of 1,024 characters or fewer."
+        secret.any { it !in '!'..'~' } -> "Check the API key for spaces or invalid characters."
+        else -> null
+    }
+    val modelIssue = when {
+        modelError != null -> modelError
+        containsKey(name) -> KEY_IN_MODEL
+        custom && modelId.isEmpty() -> "Enter the model ID from your server."
+        modelId.length > 160 -> MODEL_LENGTH
+        modelId.isNotEmpty() && !provider.acceptsModel(modelId) ->
+            if (custom) "Use visible characters on one line." else "Use a model ID without spaces."
+        else -> null
+    }
+    val valid = local || ((custom || secret.isNotEmpty()) && keyIssue == null && modelIssue == null &&
+        (!custom || (addressError == null && url != null && !keyInAddress)))
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Section("Flipper Zero")
+        Group {
+            if (model.live) {
+                val status = if (model.demo) "Demo · sample data" else listOfNotNull(
+                    momentumLabel(model.readings?.software) ?: "Connected",
+                    model.readings?.battery?.let { "$it% at connection" }).joinToString(" · ")
+                Option(Glyph.Flipper, if (model.demo) "Demo device" else model.current?.name ?: "Flipper Zero",
+                    status, action = device)
+            } else if (model.connecting) Option(Glyph.Bluetooth, "Connecting…", model.notice, action = device)
+            else Option(Glyph.Bluetooth, "Pair a Flipper", "Scan for nearby devices", action = pair)
+            Option(Glyph.Summary, "Health check",
+                if (model.live) "Battery, storage, firmware, clock and link" else "Connect a Flipper to check its health",
+                action = health)
+            if (model.demo) Option(Glyph.Back, "Exit demo", action = leave)
+            else {
+                if (model.online) Option(Glyph.Bluetooth, "Disconnect", action = leave)
+                Option(Glyph.Retry, "Clear pairing", "Forget a device in Android settings") { forget = true }
+            }
+        }
+        Section("Assistant")
+        Group(Modifier.selectableGroup()) {
+            Provider.entries.forEach { item ->
+                val selected = item == provider
+                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).groupItem(selected = selected)
+                    .selectable(selected = selected, enabled = !model.saving, role = Role.RadioButton) {
+                        if (!selected && !model.saving)
+                            model.settingsDraft = if (item == current.provider) null else AgentSettings(item)
+                    }
+                    .padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(item.title, Modifier.weight(1f),
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) MaterialTheme.colorScheme.onTertiaryContainer else ink)
+                    if (selected) Mark(Glyph.Check, accent)
+                }
+            }
+        }
+        Text(when (provider) {
+            Provider.OFFLINE -> "Common questions and commands run on this phone. No API key needed."
+            Provider.OPENAI -> "Uses the OpenAI API. A ChatGPT subscription does not cover API usage."
+            Provider.CUSTOM -> "Use HTTPS or a server on this phone at http://localhost. Choose a model that supports tools." +
+                if (model.demo) " Leave demo to look up models." else " Tap Next or Done to load models using your key if provided."
+            else -> "Typed questions go to ${provider.title}. Provider charges may apply."
+        }, color = detail)
+        if (!local) {
+            val shape = RoundedCornerShape(20.dp)
+            val colors = fieldColors()
+            if (custom) TextField(address, {
+                edit {
+                    if (this.provider != Provider.CUSTOM || endpoint == it) return@edit this
+                    editedHere = true
+                    val target = customUrl(it)
+                    addressError = when {
+                        it.length > 2048 -> "Use an API endpoint of 2,048 characters or fewer."
+                        containsKeyIn(it) || containsKey(it) || containsKeyIn(target.orEmpty()) ||
+                            containsKey(target.orEmpty()) -> KEY_IN_ADDRESS
+                        else -> null
+                    }
+                    val next = copy(endpoint = if (addressError == null) it else "")
+                    if (addressError == null && target != null && target == customUrl(endpoint)) next
+                    else {
+                        if (this.key.isNotBlank()) keyCleared = true
+                        keyTooLong = false
+                        next.replaceKey("")
+                    }
+                }
+            }, Modifier.fillMaxWidth().onFocusChanged { editingAddress = it.isFocused },
+                enabled = !model.saving, shape = shape, colors = colors, label = { Text("API endpoint") },
+                placeholder = { Text("https://example.com/v1") },
+                supportingText = { Text(addressError ?: if (address.isBlank()) "API base URL, /chat/completions or /responses"
+                    else if (keyInAddress) KEY_IN_ADDRESS
+                    else if (url == null) "Enter an HTTPS address without credentials. Only api-version is allowed in the query."
+                    else "Requests go to $url") },
+                isError = addressError != null || (address.isNotBlank() && (url == null || keyInAddress)), singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Next))
+            if (custom && keyCleared && form != current) Text(
+                "Changing the endpoint cleared your API key. Re-enter it or save without a key.",
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = detail)
+            TextField(name, { edit {
+                modelError = when {
+                    it.length > 160 -> MODEL_LENGTH
+                    containsKeyIn(it) || containsKey(it) -> KEY_IN_MODEL
+                    else -> null
+                }
+                copy(model = if (modelError == null) it else "")
+            } }, Modifier.fillMaxWidth(),
+                enabled = !model.saving, shape = shape, colors = colors,
+                label = { Text(if (custom) "Model ID" else "Model · optional") },
+                supportingText = { Text(modelIssue ?: if (custom) "Use the model name from your server." else "Default · ${provider.defaultModel}") },
+                isError = modelIssue != null && (modelError != null || name.isNotEmpty() || url != null),
+                singleLine = true, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next))
+            if (!custom && modelError != null) FrostButton({ modelError = null }, enabled = !model.saving) {
+                Text("Use default model")
+            }
+            TextField(key, { edit {
+                // A late IME callback from the old field must never bind its key to a new URL.
+                if (this.provider != form.provider || endpoint != address) return@edit this
+                if (this.key != it) editedHere = true
+                keyTooLong = it.length > 1024
+                if (!keyTooLong && it.isNotBlank()) keyCleared = false
+                replaceKey(if (keyTooLong) "" else it)
+            } }, Modifier.fillMaxWidth().onFocusChanged { editingKey = it.isFocused },
+                enabled = !model.saving, shape = shape, colors = colors,
+                label = { Text(when (provider) {
+                    Provider.CUSTOM -> "API key · optional"
+                    Provider.OPENAI -> "OpenAI API key"
+                    else -> "${provider.title} API key"
+                }) }, isError = keyIssue != null, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false,
+                    imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }))
+            if (keyIssue != null) Text(keyIssue, color = MaterialTheme.colorScheme.error)
+            if (custom && keyTooLong) FrostButton({ keyTooLong = false }, enabled = !model.saving) {
+                Text("Continue without a key")
+            }
+            if (active && custom && !model.demo && !model.saving && url != null && addressError == null &&
+                !keyInAddress && keyIssue == null) {
+                Column(Modifier.fillMaxWidth().animateContentSize(tween(180)),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ModelPicker(model.discovery, form, current, editedHere, editingAddress || editingKey) { id ->
+                        edit {
+                            if (this != form) return@edit this
+                            modelError = null
+                            copy(model = id)
+                        }
+                    }
+                }
+            }
+            Text("The provider receives your current chat or Forge request and tool definitions. Saved chats, blueprints and readings stay local. Saving replaces the previous provider key.",
+                fontSize = 14.sp, lineHeight = 20.sp, color = detail)
+        } else if (current.provider != Provider.OFFLINE) Text("Saving removes your ${current.provider.title} key.", color = detail)
+        if (model.demo) Text("Demo questions always run on device.", color = detail)
+        if (model.settingsError.isNotEmpty()) Text(model.settingsError, color = MaterialTheme.colorScheme.error)
+        val generating = model.forge.generating
+        if (generating) Text("Finish or stop the request in Forge before saving.", color = detail)
+        Primary(if (model.saving) "Please wait…" else "Save settings",
+            enabled = valid && !model.saving && model.pending == null && !generating) {
+            if (model.forge.generating || model.pending != null || (model.settingsDraft ?: model.settings) != form ||
+                (!local && (addressError != null || modelError != null || keyTooLong))) return@Primary
+            model.save(if (local) AgentSettings() else AgentSettings(provider, modelId, secret,
+                if (custom) url.orEmpty() else ""), home)
+        }
+        if (model.pin.isNotEmpty()) {
+            Section("Pinned checks")
+            Text(model.pin.joinToString { it.title }, color = detail)
+            if (model.screen == null) FrostButton({ model.changePin(emptyList()) }) { Text("Unpin checks") }
+            else Text("Stop Flipper controls to change your pin.", color = detail)
+        }
+        Section("On this phone")
+        Group {
+            Option(Glyph.History, "Chat history", "Up to 100 chats with 200 turns each. Demo chats disappear when you exit the demo.", action = history)
+            Option(Glyph.Save, "Updates", "Dorsal ${model.updates.currentVersion}", action = updates)
+        }
+        if (model.demo && model.messages.isNotEmpty()) FrostButton({ model.newChat(); home() }) { Text("New demo chat") }
+    }
+    if (forget) AlertDialog(onDismissRequest = { forget = false },
+        title = { Text("Clear pairing") },
+        text = { Text("Dorsal will disconnect. In Android Bluetooth settings, select your Flipper and tap Forget. On your Flipper, open Settings → Bluetooth and forget the paired phone. Saved chats stay on this phone.") },
+        confirmButton = {
+            FrostButton({
+                forget = false
+                model.disconnect()
+                runCatching { context.startActivity(Intent(AndroidSettings.ACTION_BLUETOOTH_SETTINGS)) }
+                    .onFailure { context.openSettings(Remedy.BLUETOOTH) }
+            }) { Text("Open Bluetooth") }
+        }, dismissButton = { FrostButton({ forget = false }) { Text("Cancel") } })
+}
+
+@Composable
+internal fun HealthPage(model: DorsalModel, queued: Boolean, home: () -> Unit) {
+    val reading = model.health
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text(if (model.demo) "Demo · sample data" else model.current?.name ?: "Flipper Zero",
+            color = detail, fontWeight = FontWeight.Medium)
+        if (queued || model.pending != null) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text(if (model.pending == "Health check") "Reading your Flipper…" else "Waiting for the current task.", color = detail)
+        } else if (reading != null) {
+            Group(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+                val rows = if (model.demo && reading.tasks.isNotEmpty()) Task.basic.map { example(it).text }
+                    else reading.reply.split("\n\n")
+                rows.forEachIndexed { index, row ->
+                    Row(Modifier.fillMaxWidth().groupItem().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Mark(Task.basic.getOrNull(index)?.icon ?: Glyph.Summary, accent)
+                        Spacer(Modifier.width(16.dp))
+                        Text(row)
+                    }
+                }
+            }
+            Text("This report is also in your chat.", color = detail)
+        }
+        Primary(if (reading == null) "Run health check" else "Check again", Glyph.Summary,
+            enabled = !queued && model.canSubmit) { model.ask("Health check", listOf(Task.SUMMARY)) }
+        if (reading != null && !queued && model.pending == null) FrostButton(home) { Text("View chat") }
+    }
+}

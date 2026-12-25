@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/fin_sky"/>
+    <foreground android:drawable="@drawable/fin_foreground"/>
+    <monochrome>
+        <inset android:inset="24%" android:drawable="@drawable/fin_silhouette"/>
+    </monochrome>
+</adaptive-icon>

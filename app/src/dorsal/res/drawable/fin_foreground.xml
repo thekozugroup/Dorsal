@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The 108dp adaptive canvas is masked to 72dp. Keep nose and tail in the safe 66dp circle. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:inset="24%" android:drawable="@drawable/dorsal_mark" />

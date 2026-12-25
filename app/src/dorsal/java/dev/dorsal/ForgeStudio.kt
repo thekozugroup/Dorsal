@@ -1,0 +1,292 @@
+package dev.dorsal
+
+import android.content.Context
+import android.net.Uri
+import androidx.compose.runtime.*
+import dev.dorsal.agent.*
+import kotlinx.coroutines.*
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+internal data class Blueprint(val id: String, val draft: ForgeDraft)
+
+/** Save editable structured values, never a path or executable file supplied by the model. */
+internal class ForgeArchive(context: Context) {
+    private val prefs = context.getSharedPreferences("blueprints", Context.MODE_PRIVATE)
+
+    fun read(): List<Blueprint> {
+        val array = JSONArray(prefs.getString("items", "[]")!!)
+        require(array.length() <= LIMIT)
+        return List(array.length()) { i ->
+            val obj = array.getJSONObject(i)
+            Blueprint(obj.getString("id"), ForgeDraft.fromJson(obj.getJSONObject("draft")))
+        }.also { items -> require(items.distinctBy { it.id }.size == items.size) }
+    }
+
+    @android.annotation.SuppressLint("UseKtx")
+    fun write(items: List<Blueprint>) {
+        require(items.size <= LIMIT && items.distinctBy { it.id }.size == items.size)
+        val json = JSONArray()
+        items.forEach { item ->
+            item.draft.compile()
+            json.put(JSONObject().put("id", item.id).put("draft", item.draft.json()))
+        }
+        check(prefs.edit().putString("items", json.toString()).commit())
+    }
+
+    companion object { const val LIMIT = 40 }
+}
+
+internal class ForgeStudio(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val planner: RemotePlanner,
+    private val draftSettings: () -> AgentSettings? = { null }
+) {
+    private val archive = ForgeArchive(context)
+    private var original by mutableStateOf<Blueprint?>(null)
+    private var transfer by mutableStateOf<Job?>(null)
+    private var generation by mutableStateOf<Job?>(null)
+    private var outgoing: ForgeFile? = null
+    var prompt by mutableStateOf("")
+    var items by mutableStateOf(emptyList<Blueprint>())
+        private set
+    var ready by mutableStateOf(false)
+        private set
+    var draft by mutableStateOf<ForgeDraft?>(null)
+        private set
+    var progress by mutableStateOf("")
+        private set
+    var message by mutableStateOf("")
+        private set
+    var error by mutableStateOf("")
+        private set
+    var pinned by mutableStateOf<Blueprint?>(null)
+        private set
+    val busy get() = progress.isNotEmpty()
+    val sending get() = transfer != null
+    val generating get() = generation != null
+    val dirty get() = draft != original?.draft
+    val saved get() = original
+    val canPin get() = original != null && !dirty && !busy
+
+    init { load() }
+
+    fun load() {
+        if (busy) return
+        ready = false
+        progress = "Opening blueprints…"
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { archive.read() } }
+            progress = ""
+            result.onSuccess { items = it; ready = true; error = "" }
+                .onFailure { error = "Couldn’t open saved blueprints. Try again." }
+        }
+    }
+
+    fun open(next: ForgeDraft, saved: Blueprint? = null) {
+        if (busy) return
+        original = saved
+        draft = next
+        error = ""
+        message = ""
+    }
+
+    fun edit(value: ForgeDraft) {
+        if (busy) return
+        draft = value
+        message = ""
+        error = ""
+    }
+
+    fun close() {
+        if (busy) return
+        original = null
+        draft = null
+        error = ""
+        message = ""
+    }
+
+    fun duplicate() {
+        val item = draft ?: return
+        open(item.copy(title = item.title.take(25).trimEnd() + " copy"))
+    }
+
+    private fun store(next: List<Blueprint>, onSuccess: () -> Unit) {
+        progress = "Saving…"
+        message = ""
+        error = ""
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { archive.write(next) } }
+            progress = ""
+            result.onSuccess {
+                items = next
+                onSuccess()
+            }.onFailure { error = "Couldn’t save on this phone. Check available storage." }
+        }
+    }
+
+    fun save(settings: AgentSettings) {
+        val value = draft ?: return
+        if (busy || !ready || !dirty) return
+        val canonical = value.copy(title = value.title.trim())
+        if (!valid(canonical, settings)) return
+        val id = original?.id ?: UUID.randomUUID().toString()
+        val entry = Blueprint(id, canonical)
+        val others = items.filterNot { it.id == id }
+        if (others.size >= ForgeArchive.LIMIT) {
+            error = "You have 40 blueprints. Remove one before saving another."
+            return
+        }
+        if (others.any { it.draft.type == canonical.type && it.draft.title.equals(canonical.title, true) }) {
+            error = "That filename is already in your collection. Choose another name."
+            return
+        }
+        store(listOf(entry) + others) {
+            original = entry
+            draft = canonical
+            if (pinned?.id == id) pinned = entry
+            message = "Saved on this phone."
+        }
+    }
+
+    fun delete() {
+        val item = original ?: return
+        if (busy || !ready) return
+        store(items.filterNot { it.id == item.id }) {
+            if (pinned?.id == item.id) pinned = null
+            close()
+            message = "Removed from this phone."
+        }
+    }
+
+    fun pin() {
+        if (canPin) pinned = if (pinned == original) null else original
+    }
+
+    private fun sensitive(value: String, settings: AgentSettings) =
+        settings.containsKeyIn(value) || draftSettings()?.containsKeyIn(value) == true
+
+    private fun valid(value: ForgeDraft, settings: AgentSettings): Boolean {
+        if (sensitive(value.title, settings) || sensitive(value.content, settings)) {
+            error = "Remove the API key from the blueprint."
+            return false
+        }
+        return try { value.compile(); true }
+        catch (invalid: IllegalArgumentException) { error = invalid.message ?: "Check the blueprint."; false }
+    }
+
+    fun generate(settings: AgentSettings, demo: Boolean) {
+        val text = prompt.trim()
+        if (busy || text.isBlank()) return
+        if (draft != null && dirty) {
+            error = "Save or close your current blueprint to start another."
+            return
+        }
+        if (sensitive(text, settings)) {
+            error = "Remove the API key from your request."
+            return
+        }
+        close()
+        val cloud = !demo && settings.provider != Provider.OFFLINE
+        progress = if (cloud) "Drafting with ${settings.provider.title}…" else "Preparing blueprint…"
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                var fallback = ""
+                val planned = if (cloud) try { planner.blueprint(text, settings) }
+                    catch (cancel: CancellationException) { throw cancel }
+                    catch (failure: PlanningFailure) {
+                        fallback = if (failure.canUseLocal) failure.hint else "The provider couldn’t make a valid blueprint."
+                        null
+                    }
+                    catch (_: Exception) { fallback = "Couldn’t use that provider."; null }
+                    else null
+                val result = planned ?: localBlueprint(text)
+                ensureActive()
+                if (result == null) {
+                    error = listOf(fallback, "Name a Samsung, LG or Sony TV, or include the text for a QR code or NFC note.")
+                        .filter(String::isNotBlank).joinToString(" ")
+                } else {
+                    draft = result
+                    if (valid(result, settings)) {
+                        prompt = ""
+                        if (fallback.isNotBlank()) message = "$fallback Prepared on this phone."
+                    }
+                }
+            } finally {
+                generation = null
+                progress = ""
+            }
+        }
+        generation = job
+        job.start()
+    }
+
+    fun stopGenerating() { generation?.cancel() }
+
+    fun beginExport(settings: AgentSettings): String? {
+        val value = draft ?: return null
+        if (busy || !valid(value, settings)) return null
+        outgoing = value.compile()
+        progress = "Choosing where to save…"
+        error = ""
+        message = ""
+        return outgoing?.name
+    }
+
+    fun export(uri: Uri?, failed: Boolean = false) {
+        val file = outgoing ?: return
+        outgoing = null
+        if (uri == null || uri.scheme != "content") {
+            progress = ""
+            if (failed || uri != null) error = "Couldn’t open the file picker."
+            return
+        }
+        progress = "Exporting…"
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching {
+                requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use {
+                    it.write(file.text.encodeToByteArray())
+                }
+            } }
+            progress = ""
+            result.onSuccess { message = "Exported ${file.name}." }
+                .onFailure { error = "Couldn’t export. Try a different folder." }
+        }
+    }
+
+    fun send(settings: AgentSettings, demo: Boolean, rpc: RpcSession?) {
+        val value = draft ?: return
+        if (busy || !valid(value, settings)) return
+        val file = value.compile()
+        message = ""
+        error = ""
+        if (demo) {
+            message = "Demo only. Would save ${file.path}."
+            return
+        }
+        if (rpc == null) { error = "Connect your Flipper first."; return }
+        progress = "Sending and verifying…"
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val path = rpc.sendForge(file)
+                message = "Verified on your Flipper. $path"
+            } catch (cancel: CancellationException) {
+                error = "Connection interrupted. Check the SD card before trying again."
+                throw cancel
+            } catch (issue: ForgeTransferError) {
+                error = issue.message
+            } catch (_: Exception) {
+                error = "Couldn’t confirm the transfer. Check the SD card before trying again."
+            } finally {
+                progress = ""
+                transfer = null
+            }
+        }
+        transfer = job
+        job.start()
+    }
+
+    fun disconnected() { transfer?.cancel() }
+}

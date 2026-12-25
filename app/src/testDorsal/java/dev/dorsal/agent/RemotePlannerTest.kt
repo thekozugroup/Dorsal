@@ -1,0 +1,322 @@
+package dev.dorsal.agent
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import java.util.concurrent.TimeUnit
+
+class RemotePlannerTest {
+    private val server = MockWebServer()
+    private val settings = AgentSettings(Provider.OPENROUTER, key = "example-key")
+    private val urls = mutableListOf<String>()
+    private val reads = mutableListOf<Task>()
+    private val agent by lazy { agentWithTimeout(5_000) }
+
+    @Before fun start() = server.start()
+    @After fun stop() = server.shutdown()
+
+    // Record the chosen destination before rewriting to a test-only local server.
+    private fun agentWithTimeout(ms: Long): PhoneAgent {
+        val client = OkHttpClient.Builder()
+            .readTimeout(ms, TimeUnit.MILLISECONDS)
+            .addInterceptor { chain ->
+                val request = chain.request()
+                urls += request.url.toString()
+                chain.proceed(request.newBuilder().url(server.url(request.url.encodedPath)).build())
+            }.build()
+        return PhoneAgent(RemotePlanner(client))
+    }
+
+    private fun call(name: String, id: String = name, args: String = "{}") =
+        """{"id":"$id","type":"function","function":{"name":"$name","arguments":${JSONObject.quote(args)}}}"""
+
+    private fun reply(vararg calls: String, finish: String = "tool_calls") = """
+        {"choices":[{"finish_reason":"$finish","message":{"role":"assistant",
+          "content":"untrusted message","tool_calls":[${calls.joinToString()}]}}]}
+    """.trimIndent()
+
+    private suspend fun read(task: Task): String {
+        reads += task
+        return "Local reading $task"
+    }
+
+    @Test fun openRouterReceivesOnlyTheQuestionAndTenReadOnlySchemas() = runBlocking {
+        server.enqueue(MockResponse().setBody(reply(call("clock"), call("link"), call("clock", "c2"))))
+        val result = agent.ask("Time and ping?", settings, ::read)
+        assertEquals("Local reading CLOCK\n\nLocal reading LINK", result)
+        assertEquals(listOf(Task.CLOCK, Task.LINK), reads)
+        assertEquals(listOf("https://openrouter.ai/api/v1/chat/completions"), urls)
+        val request = server.takeRequest()
+        assertEquals("Bearer ${settings.key}", request.getHeader("Authorization"))
+        val body = JSONObject(request.body.readUtf8())
+        assertEquals(settings.provider.defaultModel, body.getString("model"))
+        assertTrue(body.getJSONObject("provider").getBoolean("require_parameters"))
+        assertFalse(body.has("thinking"))
+        assertFalse(body.toString().contains(settings.key))
+        assertFalse(body.toString().contains("Local reading"))
+        val messages = body.getJSONArray("messages")
+        assertEquals(2, messages.length())
+        assertEquals("Time and ping?", messages.getJSONObject(1).getString("content"))
+        val tools = body.getJSONArray("tools")
+        assertEquals(10, tools.length())
+        val names = (0 until tools.length()).map {
+            val fn = tools.getJSONObject(it).getJSONObject("function")
+            val args = fn.getJSONObject("parameters")
+            assertFalse(args.getBoolean("additionalProperties"))
+            assertEquals(0, args.getJSONObject("properties").length())
+            fn.getString("name")
+        }
+        assertEquals(listOf("summary", "battery", "storage", "firmware", "clock", "link",
+            "power", "hardware", "status", "compatibility"), names)
+    }
+
+    @Test fun utilitiesStayLocalWithEveryProviderEvenAfterFailure() = runBlocking {
+        // A regression should fail immediately, without waiting for an unconfigured server.
+        server.enqueue(MockResponse().setBody(reply(call("summary"))))
+        val providers = Provider.entries.filterNot { it == Provider.OFFLINE }
+        for (provider in providers) {
+            val config = settings.copy(provider = provider, model = "tools", endpoint = "https://server.test")
+            agent.ask("Find my phone", config, ::read)
+            agent.ask("Find my Flipper", config, ::read)
+            agent.ask("Save a report", config, ::read)
+            agent.ask("Sync Flipper time", config) { reads += it; error("local failure") }
+        }
+        val once = listOf(Task.FIND_PHONE, Task.FIND_FLIPPER, Task.SAVE_REPORT, Task.SYNC_CLOCK)
+        assertEquals(providers.flatMap { once }, reads)
+        assertEquals(0, server.requestCount)
+        assertTrue(urls.isEmpty())
+    }
+
+    @Test fun providerCannotInvokeUtilitiesEvenWithAnOtherwiseValidBatch() = runBlocking {
+        for (name in listOf("find_phone", "find_flipper", "save_report", "sync_clock")) {
+            server.enqueue(MockResponse().setBody(reply(call("battery"), call(name))))
+            val result = agent.ask("How’s the battery?", settings, ::read)
+            assertTrue(result.contains("No checks ran"))
+        }
+        assertTrue(reads.isEmpty())
+    }
+
+    @Test fun directDeepSeekUsesItsOwnOptionsAndCollapsesSummary() = runBlocking {
+        server.enqueue(MockResponse().setBody(reply(call("battery"), call("summary"), call("clock"))))
+        val direct = settings.copy(provider = Provider.DEEPSEEK, model = "deepseek-flash")
+        agent.ask("How is my Flipper doing?", direct, ::read)
+        assertEquals(listOf(Task.SUMMARY), reads)
+        assertEquals(listOf("https://api.deepseek.com/chat/completions"), urls)
+        val body = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals(direct.model, body.getString("model"))
+        assertEquals("disabled", body.getJSONObject("thinking").getString("type"))
+        assertFalse(body.has("provider"))
+    }
+
+    @Test fun directOpenAIUsesItsOwnEndpointAndTokenLimit() = runBlocking {
+        val direct = settings.copy(provider = Provider.OPENAI, endpoint = "https://ignored.test")
+        server.enqueue(MockResponse().setBody(reply(call("summary"), call("hardware"), call("compatibility"))))
+        agent.ask("Get my report and check the hardware and compatibility.", direct, ::read)
+        assertEquals(listOf(Task.SUMMARY, Task.HARDWARE, Task.COMPATIBILITY), reads)
+        assertEquals(listOf("https://api.openai.com/v1/chat/completions"), urls)
+        val request = server.takeRequest()
+        assertEquals("Bearer ${direct.key}", request.getHeader("Authorization"))
+        val body = JSONObject(request.body.readUtf8())
+        assertEquals(Provider.OPENAI.defaultModel, body.getString("model"))
+        assertEquals(512, body.getInt("max_completion_tokens"))
+        for (option in listOf("provider", "thinking", "max_tokens")) assertFalse(body.has(option))
+        assertFalse(body.toString().contains(direct.key))
+    }
+
+    @Test fun customProviderAcceptsEitherAnApiBaseOrCompleteEndpointAndOptionalKey() = runBlocking {
+        val endpoint = "https://custom.test:9000/gateway/v1"
+        val custom = AgentSettings(Provider.CUSTOM, model = "local/tools:small", endpoint = endpoint)
+        for (config in listOf(custom, custom.copy(endpoint = "$endpoint/chat/completions/", key = "custom-key"))) {
+            server.enqueue(MockResponse().setBody(reply(call("power"), call("status"))))
+            agent.ask("Read power and status", config, ::read)
+            val request = server.takeRequest()
+            assertEquals("/gateway/v1/chat/completions", request.path)
+            assertEquals(if (config.key.isEmpty()) null else "Bearer custom-key", request.getHeader("Authorization"))
+            val body = JSONObject(request.body.readUtf8())
+            assertEquals(custom.model, body.getString("model"))
+            assertEquals(512, body.getInt("max_tokens"))
+            for (option in listOf("provider", "thinking", "max_completion_tokens")) assertFalse(body.has(option))
+            assertFalse(body.toString().contains("custom-key"))
+        }
+        assertEquals(List(2) { "$endpoint/chat/completions" }, urls)
+        assertEquals(listOf(Task.POWER, Task.STATUS, Task.POWER, Task.STATUS), reads)
+    }
+
+    @Test fun savedUnicodeGatewayAndLocalModelPathRoundTripIntoTheRequest() = runBlocking {
+        val endpoint = requireNotNull(customUrl("https://gateway.test/조직/v1"))
+        val model = "/models/Llama 3+tools.gguf"
+        val custom = AgentSettings(Provider.CUSTOM, model, endpoint = endpoint)
+        server.enqueue(MockResponse().setBody(reply(call("battery"))))
+        assertEquals("Local reading BATTERY", agent.ask("Battery", custom, ::read))
+        assertEquals(listOf(endpoint), urls)
+        val request = server.takeRequest()
+        assertEquals("/%EC%A1%B0%EC%A7%81/v1/chat/completions", request.path)
+        assertNull(request.getHeader("Authorization"))
+        assertEquals(model, JSONObject(request.body.readUtf8()).getString("model"))
+    }
+
+    @Test fun responsesApiUsesFlatToolsAndSkipsReasoningAndMessageText() = runBlocking {
+        val custom = AgentSettings(Provider.CUSTOM, "gpt-4.1-mini", "mock-key", "https://proxy.test/v1/responses")
+        server.enqueue(MockResponse().setBody("""{"status":"completed","error":null,"output":[
+            {"type":"reasoning"},{"type":"function_call","name":"power","call_id":"a","arguments":"{}"},
+            {"type":"function_call","name":"status","call_id":"b","arguments":"{}","status":"completed"},
+            {"type":"message","content":"untrusted"}]}"""))
+        val answer = agent.ask("Power and status", custom, ::read)
+        val request = server.takeRequest()
+        assertEquals("/v1/responses", request.path)
+        val body = JSONObject(request.body.readUtf8())
+        assertEquals("Power and status", body.getString("input"))
+        assertFalse(body.getBoolean("store"))
+        assertFalse(body.has("messages"))
+        val first = body.getJSONArray("tools").getJSONObject(0)
+        assertEquals("summary", first.getString("name"))
+        assertTrue(first.has("parameters"))
+        assertEquals(listOf(Task.POWER, Task.STATUS), reads)
+        assertFalse(answer.contains("untrusted"))
+    }
+
+    @Test fun failedOrMixedResponsesBatchesDoNotRunPartialPlans() = runBlocking {
+        val custom = AgentSettings(Provider.CUSTOM, "model", endpoint = "https://proxy.test/v1/responses")
+        val call = """{"type":"function_call","name":"link","call_id":"a","arguments":"{}"}"""
+        for (data in listOf("""{"status":"incomplete","output":[$call]}""",
+            """{"status":"completed","output":[$call,$call]}""",
+            """{"status":"completed","output":[$call,{"type":"unknown"}]}""",
+            """{"status":"completed","output":[${call.replace("link","save_report")}]}""")) {
+            server.enqueue(MockResponse().setBody(data))
+            assertTrue(agent.ask("Test my connection", custom, ::read).contains("No checks ran"))
+        }
+        assertTrue(reads.isEmpty())
+    }
+
+    @Test fun azureVersionAndLoopbackAreExplicitDestinations() = runBlocking {
+        val azure = "https://example.openai.azure.com/openai/deployments/test/chat/completions?api-version=2024-10-21"
+        val local = "http://127.0.0.1:8080/v1/chat/completions"
+        for (address in listOf(azure, local)) {
+            server.enqueue(MockResponse().setBody(reply(call("battery"))))
+            val config = AgentSettings(Provider.CUSTOM, "test", if (address == azure) "mock-key" else "", address)
+            agent.ask("Battery", config, ::read)
+            val request = server.takeRequest()
+            assertNull(request.getHeader("Authorization"))
+            assertEquals(if (address == azure) "mock-key" else null, request.getHeader("api-key"))
+        }
+        assertEquals(listOf(azure, local), urls)
+        assertEquals(listOf(Task.BATTERY, Task.BATTERY), reads)
+    }
+
+    @Test fun invalidCustomSettingsAndMissingOpenAIKeyNeverMakeRequests() = runBlocking {
+        val custom = AgentSettings(Provider.CUSTOM, model = "test", endpoint = "https://example.test")
+        for (config in listOf(custom.copy(model = ""), custom.copy(endpoint = "http://example.test"),
+            custom.copy(endpoint = "https://example.test?token=secret"), AgentSettings(Provider.OPENAI))) {
+            val result = agent.ask("Battery", config, ::read)
+            assertTrue(result.contains("on-device"))
+            assertFalse(result.contains("secret"))
+        }
+        assertEquals(0, server.requestCount)
+        assertTrue(urls.isEmpty())
+    }
+
+    @Test fun noCallNeverShowsModelTextOrInventsAReading() = runBlocking {
+        server.enqueue(MockResponse().setBody(reply(finish = "stop")))
+        val result = agent.ask("Hello", settings, ::read)
+        assertTrue(result.startsWith("Ask about"))
+        assertFalse(result.contains("untrusted"))
+        assertTrue(reads.isEmpty())
+    }
+
+    @Test fun malformedBatchesAreRejectedBeforeTheFirstRead() = runBlocking {
+        val valid = call("battery")
+        listOf(
+            "this is not JSON", "{}", reply(), reply(valid) + "junk",
+            reply(valid, call("unknown")), reply(valid, call("link", "battery")),
+            reply(valid, call("link", args = """{"value":"one"}""")),
+            reply(valid, call("link", args = "{} false")),
+            reply(valid, call("clock", " ")), reply(valid, finish = "length"),
+            reply(*(1..(Task.checks.size + 1)).map { call("clock", "id$it") }.toTypedArray())
+        ).forEach { response ->
+            server.enqueue(MockResponse().setBody(response))
+            val result = agent.ask("Battery", settings, ::read)
+            assertTrue(result.contains("No checks ran"))
+            assertTrue(reads.isEmpty())
+        }
+    }
+
+    @Test fun oversizedChunkedResponseFailsClosed() = runBlocking {
+        server.enqueue(MockResponse().setChunkedBody(reply(call("battery")) + " ".repeat(33_000), 512))
+        val result = agent.ask("Battery", settings, ::read)
+        assertTrue(result.contains("No checks ran"))
+        assertTrue(reads.isEmpty())
+    }
+
+    @Test fun errorsAreActionableAndSecretsStayOutOfTheAnswer() = runBlocking {
+        assertFalse(settings.toString().contains(settings.key))
+        assertFalse(settings.copy(model = settings.key).toString().contains(settings.key))
+        for (code in listOf(401, 402, 403, 404, 429, 500)) {
+            server.enqueue(MockResponse().setResponseCode(code).setBody(settings.key))
+            val result = agent.ask("Battery", settings, ::read)
+            assertFalse(result.contains(settings.key))
+            assertTrue(result.contains("on-device"))
+            assertTrue(result.endsWith("Local reading BATTERY"))
+        }
+        assertEquals(6, server.requestCount)
+    }
+
+    @Test fun badCustomPathDirectsTheUserToBothFieldsWithoutRepeatingServerText() = runBlocking {
+        val config = AgentSettings(Provider.CUSTOM, "test-model", "test-key", "https://example.test/mistyped")
+        server.enqueue(MockResponse().setResponseCode(404).setBody("hidden server response"))
+        val answer = agent.ask("Battery", config, ::read)
+        assertTrue(answer.contains("Check the API endpoint and model ID in Settings."))
+        assertFalse(answer.contains("hidden server response"))
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test fun invalidSettingsNeverReachTheNetwork() = runBlocking {
+        agent.ask("Battery", settings.copy(key = ""), ::read)
+        agent.ask("Battery", settings.copy(key = "key\ninjected"), ::read)
+        agent.ask("Battery", settings.copy(model = "invalid model"), ::read)
+        val reply = agent.ask("Battery ${settings.key}", settings, ::read)
+        assertFalse(reply.contains(settings.key))
+        assertEquals(3, reads.size)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun redirectsAreNotFollowed() = runBlocking {
+        val custom = AgentSettings(Provider.CUSTOM, "my-model", "custom-key", "https://server.test")
+        for (config in listOf(settings, custom)) {
+            server.enqueue(MockResponse().setResponseCode(307).addHeader("Location", server.url("/other")))
+            val reply = agent.ask("Battery", config, ::read)
+            assertTrue(reply.contains("redirected"))
+            assertFalse(reply.contains("/other"))
+            if (config == custom) assertTrue(reply.contains("final API endpoint"))
+        }
+        assertEquals(2, server.requestCount)
+        assertEquals(listOf(Task.BATTERY, Task.BATTERY), reads)
+        assertEquals("/api/v1/chat/completions", server.takeRequest().path)
+        assertEquals("/v1/chat/completions", server.takeRequest().path)
+    }
+
+    @Test fun timeoutFallsBackToLocalChecks() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val result = agentWithTimeout(250).ask("Storage", settings, ::read)
+        assertTrue(result.contains("timed out"))
+        assertEquals(listOf(Task.STORAGE), reads)
+    }
+
+    @Test fun cancellingAnInflightRequestPreventsFallbackAndDeviceReads() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val job = launch(Dispatchers.Default) { agent.ask("Battery", settings, ::read) }
+        assertNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+        withTimeout(2_000) { job.cancelAndJoin() }
+        assertTrue(reads.isEmpty())
+    }
+}

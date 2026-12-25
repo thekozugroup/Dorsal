@@ -1,0 +1,41 @@
+# Dorsal QA tools
+
+These helpers use Python 3.8+ and its standard library. Run the commands from `mobile/`.
+
+## Scripted test pass rates
+
+```sh
+python3 -B tools/qa_summary.py
+python3 -B tools/test_qa_summary.py
+```
+
+The first command reads existing Gradle JUnit XML from `app/build/test-results/testDorsalDebugUnitTest/`. Use `--results PATH` to inspect another saved directory. It runs no tasks. Use XML from the same checkout and a single full run. A filtered test run can replace older reports, and XML alone cannot prove source freshness.
+
+Each group counts passing cases against **all cases required by its source suites**, including individual Robolectric SDK variants. The inventory covers the shared, debug, Dorsal and Dorsal debug test sources. The parser expects one JUnit class per matching filename and the project's `@Test` and `@Config(sdk = [...])` conventions. Assign each new suite once in `GROUPS` in `qa_summary.py`. The groups cover visual checks, user journeys, supported features, Bluetooth behavior and performance engineering.
+
+Missing or filtered cases, duplicates, empty suites, skipped cases, errors, failures and malformed or unexpected results mark the report **INCOMPLETE** and return exit status 1. The second command tests these checks with synthetic data.
+
+**A 100% group means every required scripted case passed.** This measures the executed test inventory. It cannot establish field quality, product completeness, code coverage or phone performance. `LocalTimingTest` checks correctness and records host JVM smoke timings only. It enforces no phone speed target.
+
+## Android frame timing
+
+Use Android platform tools with a previously authorized device. Replace `SERIAL` with the selected device's ADB serial.
+
+```sh
+python3 tools/frame_stats.py --serial SERIAL
+python3 tools/frame_stats.py --serial SERIAL --fresh --samples 10 --interval 1
+```
+
+The first command summarizes Android's current rolling frame buffer. The second takes a baseline, then samples ten times with one second between requests. Keep Dorsal visible and repeat one activity during that interval, such as scrolling a saved chat. Repeat the same activity on each device. A busy display can overwrite older rows between captures.
+
+The helper only requests `adb -s SERIAL shell dumpsys gfxinfo dev.dorsal framestats`. It never resets counters, launches the app or saves raw dumps. It prints aggregate timings and the last eligible frame duration. Exit status 1 means no eligible frames and 2 indicates an argument or capture error.
+
+Android 8–15 tables vary by release and vendor. The parser looks up columns by name, skips flagged or unfinished rows and counts each pair of intended vsync and completion timestamps once. Durations are the difference in milliseconds. Percentiles use nearest rank. Missed deadlines count completions after a valid per-frame `FrameDeadline`, using only frames with that field in the denominator. Older releases can report timings without deadlines.
+
+These observations cover app rendering. Bluetooth latency, physical input latency and battery costs require separate measurements. **Software emulator timings cannot establish performance on a real phone.**
+
+Run the synthetic tests without a device or ADB.
+
+```sh
+python3 -B tools/test_frame_stats.py
+```

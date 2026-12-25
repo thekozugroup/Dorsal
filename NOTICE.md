@@ -1,0 +1,11 @@
+# Source and licensing
+
+Dorsal and Vesper Device are modified versions based on elder-plinius/V3SP3R at revision `53146f0ce0420a5924fb8dc83aa3bd9810eaeb85`. Modifications dated 2026-12-24 and 2026-12-25. They are distributed under the GNU Affero General Public License version 3 in the included LICENSE. The upstream LICENSE text governs this fork.
+
+* Vesper Device adapts the Bluetooth status, device list, scan and information sections of DeviceScreen.kt. The theme and drawable artwork derive from the upstream UI. This independent Android application only provides Bluetooth discovery, pairing and standard health readings.
+* Both editions reuse the device and connection models and diagnostic report from V3SP3R, and adapt Bluetooth device identification and UUIDs. The Android project in this folder has an independent source tree, dependency graph and application IDs. No prebuilt upstream application, service, command pipeline or other upstream modules are included.
+* Dorsal adds a new interface, typed phone agent, serial protocol and optional physical device menu. It references the public Flipper Zero protobuf definitions at `1c84fa48919cbb71d1cc65236fc0ee36740e24c6`. The implementations and glyph data live here. Flipper Zero is a trademark of its respective owner. This is an independent project.
+* Design review used Unslop by Damir Sokolovsky (@heydamir), CC BY 4.0, https://github.com/heydamir/unslop, and Code with Beto’s mobile UI, onboarding, app icon and local-first guidance, https://github.com/code-with-beto/skills. The guides are not bundled.
+* The Dorsal dolphin artwork was generated with OpenAI image generation for this project. The Android adaptive background and monochrome silhouette are local resources. Catalog shortcuts identify third-party apps. No third-party app binaries are bundled.
+* Gradle wrapper and AndroidX components are distributed under Apache 2.0. Kotlin, OkHttp and other dependencies retain their respective upstream notices.
+* QR previews use [ZXing Core 3.5.3](https://github.com/zxing/zxing/tree/zxing-3.5.3/core), copyright the ZXing authors, under [Apache 2.0](docs/Apache-2.0.txt). The [TV remote presets](docs/TV.md) use CC0 1.0 data from Flipper-IRDB. [Card notes](docs/CARDS.md) identify the third-party QRCode app and firmware references.
