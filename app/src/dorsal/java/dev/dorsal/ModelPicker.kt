@@ -17,7 +17,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,6 +33,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
+@Composable
+internal fun RefreshModels(enabled: Boolean = true, onClick: () -> Unit) {
+    FrostButton(onClick, enabled = enabled) {
+        Mark(Glyph.Retry)
+        Spacer(Modifier.width(8.dp))
+        Text("Refresh models")
+    }
+}
+
 /** Inline, so model-list availability never gates entry or saving of a manual ID. */
 @Composable
 internal fun ModelPicker(
@@ -42,10 +50,10 @@ internal fun ModelPicker(
     saved: AgentSettings,
     editedHere: Boolean,
     editing: Boolean,
+    finishEditing: () -> Unit,
     choose: (String) -> Unit
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val focus = LocalFocusManager.current
     val address = form.endpoint
     val credential = form.key
     var refresh by remember(address, credential) { mutableIntStateOf(0) }
@@ -56,7 +64,7 @@ internal fun ModelPicker(
     var loading by remember(address, credential, attempt) { mutableStateOf(false) }
     var expanded by remember(address, credential, attempt) { mutableStateOf(false) }
     fun reload() {
-        focus.clearFocus()
+        finishEditing()
         refresh++
     }
     LaunchedEffect(lifecycle, address, credential, saved.key, attempt, editing, requested) {
@@ -80,11 +88,7 @@ internal fun ModelPicker(
     val reply = result
     val ids = reply?.ids.orEmpty()
     if (reply == null && (editing || !requested)) {
-        FrostButton(::reload) {
-            Mark(Glyph.Retry)
-            Spacer(Modifier.width(8.dp))
-            Text("Refresh models")
-        }
+        RefreshModels(onClick = ::reload)
         return
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -111,7 +115,7 @@ internal fun ModelPicker(
     if (!expanded || ids.isEmpty()) return
     reply?.hint?.takeIf { it.isNotEmpty() }?.let { Text(it, color = detail) }
     ModelSearch(ids, form.model.trim()) { id ->
-        focus.clearFocus()
+        finishEditing()
         choose(id)
         expanded = false
     }

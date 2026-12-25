@@ -82,6 +82,30 @@ class ModelPickerTest {
         }
     }
 
+    @Test @Config(sdk = [26, 35])
+    fun doneLeavesAllFieldsAndLooksUpOnceEvenWhenSaveIsDisabled() {
+        models("studio/example")
+        field("API endpoint").performClick().performTextReplacement("$origin/v1")
+        val key = field("API key · optional")
+        key.performClick().performTextReplacement("fixture-key")
+        settle()
+        assertEquals(0, server.requestCount)
+        ui.onNodeWithText("Save settings").assertIsNotEnabled()
+        key.performImeAction()
+        await("Browse 1 model")
+        for (label in listOf("API endpoint", "Model ID", "API key · optional")) {
+            ui.onNodeWithText(label).assertIsNotFocused()
+        }
+        ui.onNodeWithText("The provider receives", substring = true).assertIsFocused()
+        val request = server.takeRequest(1, TimeUnit.SECONDS)!!
+        assertEquals("/v1/models", request.path)
+        assertEquals("Bearer fixture-key", request.getHeader("Authorization"))
+        field("API key · optional").performClick().performTextReplacement("fixture-changed")
+        settle()
+        ui.onNodeWithText("Browse 1 model").assertDoesNotExist()
+        assertEquals(1, server.requestCount)
+    }
+
     @Test fun automaticListSupportsLocalSearchSelectionAndManualOverride() {
         models("first", "studio/Llama 3", "last")
         field("API endpoint").performClick().performTextReplacement("$origin/v1/responses")

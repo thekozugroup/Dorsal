@@ -2,7 +2,7 @@
 
 Use your Flipper Zero as the interface for an assistant that runs on your Android phone. Choose a task with the physical buttons and read the result on the Flipper’s display. You can also ask a question on your phone and pin a set of checks to the hardware menu.
 
-**[Download Dorsal 0.7.3 for Android](https://github.com/thekozugroup/Dorsal/releases/download/v0.7.3/Dorsal-0.7.3.apk)** · Android 8.0 or later · [Release notes and checksum](https://github.com/thekozugroup/Dorsal/releases/tag/v0.7.3)
+**[Download Dorsal 0.7.4 for Android](https://github.com/thekozugroup/Dorsal/releases/download/v0.7.4/Dorsal-0.7.4.apk)** · Android 8.0 or later · [Release notes and checksum](https://github.com/thekozugroup/Dorsal/releases/tag/v0.7.4)
 
 ![Dorsal chat, conversation history, Forge, Apps and Settings](docs/screens.png)
 
@@ -32,7 +32,7 @@ The frosted dock has five icons. Each has a spoken label and a selected state. T
 
 ## Updating Dorsal
 
-**Using 0.7.2 or earlier?** Download the signed 0.7.3 APK above and open it once over the existing app. Leave the old app installed to keep your chats, settings and blueprints. Early builds either lack the Updates page or expect a lowercase repository name. Starting with 0.7.3, Dorsal recognizes GitHub’s current capitalization.
+**Using 0.7.2 or earlier?** Download the signed 0.7.4 APK above and open it once over the existing app. Leave the old app installed to keep your chats, settings and blueprints. Early builds either lack the Updates page or expect a lowercase repository name. Starting with 0.7.3, Dorsal recognizes GitHub’s current capitalization.
 
 Open **Settings → On this phone → Updates**. Choose **Check for updates** to ask [thekozugroup/Dorsal](https://github.com/thekozugroup/Dorsal) for its latest stable GitHub release. If a newer APK is available, review the notes and tap **Download**. You can cancel a check or download. Dorsal makes no scheduled update requests. Checking and downloading use GitHub directly and never use your model provider or its API key.
 
@@ -79,7 +79,9 @@ Selecting a provider starts a draft. Until you save it, Chat and Forge keep usin
 
 ### Find models on a custom server
 
-In **Settings → Custom**, enter the API endpoint and tap **Next**. If the server needs a key, enter it and tap **Done**. After you finish editing, Dorsal requests the server’s `models` list. Choose **Browse models**, search locally and select a model. If you already know the exact ID, typing in **Model ID** cancels a pending automatic lookup. Model listings can include models that do not support tool calls. Use **Refresh models** to fetch a new list. Dorsal skips discovery in the demo. Listing models does not send chat messages.
+In **Settings → Custom**, enter the API endpoint and tap **Next**. If the server needs a key, enter it and tap **Done**. Done closes the keyboard. Once editing finishes, Dorsal requests the server’s `models` list. Choose **Browse models**, search locally and select a model. If you already know the exact ID, typing in **Model ID** cancels a pending automatic lookup. Model listings can include models that do not support tool calls. Use **Refresh models** to fetch a new list. Dorsal skips discovery in the demo. Listing models does not send chat messages.
+
+A key belongs only in the API key field. If Dorsal finds the same key in the endpoint or model ID, it waits for you to remove that copy before saving settings or requesting models. Dorsal checks a new key after you finish typing so a partial key like `s` does not flag `https`.
 
 For example, `https://example.org/gateway/v1/responses` and `https://example.org/gateway/v1/chat/completions` both use `GET https://example.org/gateway/v1/models`. If the gateway omits this route, enter the model ID yourself. Editing the address clears the old results. A trailing slash keeps your key if the validated destination stays the same. A different or invalid address clears the key field and shows a reminder.
 

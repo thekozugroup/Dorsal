@@ -16,9 +16,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
@@ -77,6 +80,15 @@ internal fun Settings(model: DorsalModel, home: () -> Unit, pair: () -> Unit, de
     var session by remember { mutableIntStateOf(0) }
     val renderedSession = session
     fun canEdit() = active && !model.saving && renderedSession == session
+    // Clearing focus on Android 8 can move it back to the API endpoint and reopen the IME.
+    // The provider notice remains visible even while Save is disabled or the picker reloads.
+    val providerNotice = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    fun finishEditing() {
+        if (!canEdit()) return
+        providerNotice.requestFocus()
+        keyboard?.hide()
+    }
     fun edit(change: AgentSettings.() -> AgentSettings) {
         if (canEdit()) model.settingsDraft = (model.settingsDraft ?: model.settings).change()
     }
@@ -99,6 +111,12 @@ internal fun Settings(model: DorsalModel, home: () -> Unit, pair: () -> Unit, de
     val modelId = name.trim()
     fun containsKey(value: String) = form.containsKeyIn(value) || current.containsKeyIn(value)
     val keyInAddress = custom && (containsKey(address) || containsKey(url.orEmpty()))
+    val keyInModel = containsKey(name)
+    // A prefix like "s" briefly matches "https" and "studio". Suppress only the warning
+    // for a draft in progress. A matching key still blocks both Save and discovery.
+    val typingKey = editingKey && keyEditedSinceFocus
+    val showAddressWarning = keyInAddress &&
+        (!typingKey || current.containsKeyIn(address) || current.containsKeyIn(url.orEmpty()))
     val keyIssue = when {
         keyTooLong -> "Use an API key of 1,024 characters or fewer."
         secret.any { it !in '!'..'~' } -> "Check the API key for spaces or invalid characters."
@@ -106,14 +124,14 @@ internal fun Settings(model: DorsalModel, home: () -> Unit, pair: () -> Unit, de
     }
     val modelIssue = when {
         modelError != null -> modelError
-        containsKey(name) -> KEY_IN_MODEL
+        keyInModel && (!typingKey || current.containsKeyIn(name)) -> KEY_IN_MODEL
         custom && modelId.isEmpty() -> "Enter the model ID from your server."
         modelId.length > 160 -> MODEL_LENGTH
         modelId.isNotEmpty() && !provider.acceptsModel(modelId) ->
             if (custom) "Use visible characters on one line." else "Use a model ID without spaces."
         else -> null
     }
-    val valid = local || ((custom || secret.isNotEmpty()) && keyIssue == null && modelIssue == null &&
+    val valid = local || ((custom || secret.isNotEmpty()) && keyIssue == null && modelIssue == null && !keyInModel &&
         (!custom || (addressError == null && url != null && !keyInAddress)))
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -216,11 +234,14 @@ internal fun Settings(model: DorsalModel, home: () -> Unit, pair: () -> Unit, de
                 }, Modifier.fillMaxWidth().onFocusChanged { editingAddress = it.isFocused },
                     enabled = !model.saving, shape = shape, colors = colors, label = { Text("API endpoint") },
                     placeholder = { Text("https://example.com/v1") },
-                    supportingText = { Text(addressError ?: if (address.isBlank()) "API base URL, /chat/completions or /responses"
-                        else if (keyInAddress) KEY_IN_ADDRESS
-                        else if (url == null) "Enter an HTTPS address without credentials. Only api-version is allowed in the query."
-                        else "Requests go to $url") },
-                    isError = addressError != null || (address.isNotBlank() && (url == null || keyInAddress)), singleLine = true,
+                    supportingText = { Text(addressError ?: when {
+                        showAddressWarning -> KEY_IN_ADDRESS
+                        address.isBlank() -> "API base URL, /chat/completions or /responses"
+                        url == null -> "Enter an HTTPS address without credentials. Only api-version is allowed in the query."
+                        keyInAddress -> "API base URL or full endpoint"
+                        else -> "Requests go to $url"
+                    }) },
+                    isError = addressError != null || (address.isNotBlank() && (url == null || showAddressWarning)), singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Next))
                 if (custom && keyCleared && form != current) Text(
                     "Changing the endpoint cleared your API key. Re-enter it or save without a key.",
@@ -239,7 +260,7 @@ internal fun Settings(model: DorsalModel, home: () -> Unit, pair: () -> Unit, de
                     enabled = !model.saving, shape = shape, colors = colors,
                     label = { Text(if (custom) "Model ID" else "Model · optional") },
                     supportingText = { Text(modelIssue ?: if (custom) "Use the model name from your server." else "Default · ${provider.defaultModel}") },
-                    isError = modelIssue != null && (modelError != null || name.isNotEmpty() || url != null),
+                    isError = modelIssue != null && (modelError != null || name.isNotEmpty()),
                     singleLine = true, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next))
                 if (!custom && modelError != null) FrostButton({ modelError = null }, enabled = !model.saving) {
                     Text("Use default model")
@@ -270,22 +291,24 @@ internal fun Settings(model: DorsalModel, home: () -> Unit, pair: () -> Unit, de
                     }) }, isError = keyIssue != null, singleLine = true, visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false,
                         imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }))
+                    keyboardActions = KeyboardActions(onDone = { if (editingKey) finishEditing() }))
                 if (keyIssue != null) Text(keyIssue, color = MaterialTheme.colorScheme.error)
                 if (custom && keyTooLong) FrostButton({ keyTooLong = false }, enabled = !model.saving) {
                     Text("Continue without a key")
                 }
                 if (active && custom && !model.demo && !model.saving && url != null && addressError == null &&
-                    !keyInAddress && keyIssue == null) {
-                    ModelPicker(model.discovery, form, current, editedHere, editingAddress || editingKey) { id ->
+                    keyIssue == null && modelError != KEY_IN_MODEL) {
+                    if (!keyInAddress && !keyInModel) ModelPicker(model.discovery, form, current, editedHere, editingAddress || editingKey,
+                        ::finishEditing) { id ->
                         edit {
                             if (this != form) return@edit this
                             modelError = null
                             copy(model = id)
                         }
-                    }
+                    } else if (typingKey) RefreshModels(enabled = false) {}
                 }
                 Text("The provider receives your current chat or Forge request and tool definitions. Saved chats, blueprints and readings stay local. Saving replaces the previous provider key.",
+                    Modifier.focusRequester(providerNotice).focusable(),
                     fontSize = 14.sp, lineHeight = 20.sp, color = detail)
             } else if (current.key.isNotBlank()) Text("Saving removes your ${current.provider.title} key.", color = detail)
         }

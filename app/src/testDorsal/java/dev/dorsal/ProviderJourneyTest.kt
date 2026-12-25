@@ -118,11 +118,13 @@ class ProviderJourneyTest {
         field("API endpoint").performTextReplacement("https://fixture-custom.example/v1")
         field("Model ID").performTextReplacement("local-model")
         field("API key · optional").performTextInput("fixture-custom")
+        field("API key · optional").performImeAction()
         ui.onNodeWithText("Remove the API key from the address.").assertExists()
         save.assertIsNotEnabled()
         field("API endpoint").performTextReplacement("https://second.example/v1")
         field("Model ID").performTextReplacement("local/fixture-custom")
         field("API key · optional").performTextInput("fixture-custom")
+        field("API key · optional").performImeAction()
         ui.onNodeWithText("Remove the API key from the model ID.").assertExists()
         save.assertIsNotEnabled()
     }
@@ -269,6 +271,93 @@ class ProviderJourneyTest {
         ui.onNodeWithText("Remove the API key from the model ID.").assertExists()
         ui.onNodeWithText("Save settings").assertIsNotEnabled()
         settleDiscovery()
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test fun unfinishedKeyPrefixKeepsEndpointAndModelNeutralUntilDone() {
+        tab("Settings")
+        field("Custom").performClick()
+        field("Model ID").performTextReplacement("studio/Example 2B")
+        // The normalized address ends in /chat/completions even when only the base was entered.
+        field("API endpoint").performClick().performTextReplacement("http://127.0.0.1:8395/v1")
+        val key = field("API key · optional")
+        key.performClick().performTextInput("s")
+        settleDiscovery()
+
+        val error = SemanticsMatcher.keyIsDefined(SemanticsProperties.Error)
+        key.assertIsFocused()
+        ui.onNodeWithText("API endpoint").assert(!error)
+        ui.onNodeWithText("Model ID").assert(!error)
+        ui.onNodeWithText("Remove the API key from", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("Save settings").assertIsNotEnabled()
+        assertTrue(requests.isEmpty())
+
+        key.performImeAction()
+        settleDiscovery()
+        key.assertIsNotFocused()
+        ui.onNodeWithText("API endpoint").assert(error)
+        ui.onNodeWithText("Model ID").assert(error)
+        ui.onNodeWithText("Remove the API key from the address.").assertExists()
+        ui.onNodeWithText("Remove the API key from the model ID.").assertExists()
+        ui.onNodeWithText("Save settings").assertIsNotEnabled()
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test fun modelOnlyKeyCollisionSurfacesOnFocusLossAndBlocksDiscovery() {
+        tab("Settings")
+        field("Custom").performClick()
+        field("Model ID").performTextReplacement("studio/example")
+        field("API endpoint").performClick().performTextReplacement("https://one.test/v1")
+        val key = field("API key · optional")
+        key.performClick().performTextInput("studio")
+        settleDiscovery()
+        val error = SemanticsMatcher.keyIsDefined(SemanticsProperties.Error)
+        key.assertIsFocused()
+        ui.onNodeWithText("Model ID").assert(!error)
+        ui.onNodeWithText("Remove the API key from the model ID.").assertDoesNotExist()
+        ui.onNodeWithText("Save settings").assertIsNotEnabled()
+        assertTrue(requests.isEmpty())
+
+        field("Model ID").performClick().assertIsFocused()
+        settleDiscovery()
+        key.assertIsNotFocused()
+        ui.onNodeWithText("Model ID").assert(error)
+        ui.onNodeWithText("API endpoint").assert(!error)
+        ui.onNodeWithText("Remove the API key from the model ID.").assertExists()
+        ui.onNodeWithText("Save settings").assertIsNotEnabled()
+        ui.onAllNodes((hasText("Refresh models") or hasContentDescription("Refresh models")) and isEnabled())
+            .assertCountEquals(0)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test @Config(sdk = [26, 35], qualifiers = "w360dp-h720dp-mdpi")
+    fun touchDoneLeavesAllProviderFieldsUnfocusedAndDiscoversOnce() {
+        tab("Settings")
+        field("Custom").performClick()
+        field("Model ID").performTextReplacement("studio/Example 2B")
+        field("API endpoint").performClick().performTextReplacement("http://127.0.0.1:8395/v1/chat/completions")
+        val key = field("API key · optional")
+        key.performTouchInput { click() }.assertIsFocused()
+        key.performTextInput("s")
+        key.performTextInput("k-fixture")
+        settleDiscovery()
+        key.assertIsFocused()
+        assertTrue(requests.isEmpty())
+
+        fun noTextFocus() {
+            key.assertIsNotFocused()
+            ui.onNodeWithText("API endpoint").assertIsNotFocused()
+            ui.onNodeWithText("Model ID").assertIsNotFocused()
+        }
+        key.performImeAction()
+        noTextFocus()
+        settleDiscovery()
+        val request = requireNotNull(requests.poll(3, TimeUnit.SECONDS))
+        assertEquals("/v1/models", request.url.encodedPath)
+        assertEquals("Bearer sk-fixture", request.header("Authorization"))
+        settleDiscovery()
+        noTextFocus()
+        ui.onNodeWithText("Save settings").assertIsEnabled()
         assertTrue(requests.isEmpty())
     }
 

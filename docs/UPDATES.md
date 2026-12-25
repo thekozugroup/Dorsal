@@ -8,9 +8,9 @@ Download and open the latest signed APK on your phone. Keep the previous version
 
 ## Publishing a compatible release
 
-1. Increase `versionCode` and `versionName` for the `dorsal` Android flavor. Use three decimal version components, such as `0.7.3`. Run the tests and release build in the [README](../README.md).
+1. Increase `versionCode` and `versionName` for the `dorsal` Android flavor. Use three decimal version components, such as `0.7.4`. Run the tests and release build in the [README](../README.md).
 2. Sign the release APK with the same private key used by the installed copy. Store the key and all passwords outside the source repository. Verify the result with `apksigner verify --verbose --print-certs` and `zipalign -c -P 16 -v 4`.
-3. Tag the matching source, for example `v0.7.3`. Attach the signed file under the exact name `Dorsal-0.7.3.apk` to a public stable release at [thekozugroup/Dorsal](https://github.com/thekozugroup/Dorsal/releases). Include the matching source and notices under the project license. Mention the version, user-facing changes and testing limitations in the notes.
+3. Tag the matching source, for example `v0.7.4`. Attach the signed file under the exact name `Dorsal-0.7.4.apk` to a public stable release at [thekozugroup/Dorsal](https://github.com/thekozugroup/Dorsal/releases). Include the matching source and notices under the project license. Mention the version, user-facing changes and testing limitations in the notes.
 4. Confirm that GitHub marks the release as latest and the APK is uploaded. For versions after 0.7.3, test the check from the previous signed version. Verify Android shows the replacement prompt and preserves local settings and history.
 
 Run the [local release check](../tools/README.md) with a trusted previous APK before publishing. It compares versions and certificates, checks the filename and prints the expected GitHub URL and file hash. It never uploads a file.
