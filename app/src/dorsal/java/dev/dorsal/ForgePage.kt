@@ -197,7 +197,7 @@ private fun ForgeHome(model: DorsalModel) {
                     contentDescription = "Forge request"
                     if (notice != null) stateDescription = notice
                 },
-                placeholder = { Text("A Sony TV remote with power, volume and mute", color = detail) },
+                placeholder = { Text("Try “A Sony TV remote with volume and mute”", color = detail) },
                 minLines = 2, maxLines = 4, enabled = !studio.busy,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { generate() }),
@@ -336,7 +336,7 @@ private fun CardEditor(draft: ForgeDraft, file: ForgeFile?, validTitle: Boolean,
         Text("Open the QRCode app on your Flipper to display this file.", color = detail, fontSize = 14.sp, lineHeight = 20.sp)
     } else {
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-            .background(Brush.linearGradient(listOf(Color(0xff183a52), Color(0xff175969)))).padding(22.dp),
+            .background(Color(0xff174a5b)).padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
             Mark(Glyph.Tag, Color.White, 30.dp)
             Text(draft.content, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Medium)

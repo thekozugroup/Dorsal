@@ -175,6 +175,8 @@ class ForgeJourneyTest {
 
     @Test fun offlinePromptCreatesQrWithAnEditablePreviewAndSurvivesRotation() {
         forge()
+        ui.onNodeWithText("Try “A Sony TV remote with volume and mute”").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Create blueprint").assertIsNotEnabled()
         for (title in listOf("TV remote", "QR code", "NFC note")) ui.onNodeWithText(title).assertExists()
         capture("forge")
         val url = "https://example.org/visit"

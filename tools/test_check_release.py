@@ -47,7 +47,7 @@ class ReleaseTest(unittest.TestCase):
     def test_numeric_upgrade_and_reordered_signers(self):
         report = release.check(self.old, self.new)
         self.assertEqual(self.run_sdk.call_count, 6)
-        self.assertIn("https://github.com/thekozugroup/dorsal/releases/download/v0.10.0/Dorsal-0.10.0.apk", report)
+        self.assertIn("https://github.com/thekozugroup/Dorsal/releases/download/v0.10.0/Dorsal-0.10.0.apk", report)
         self.assertIn("9 bytes", report)
         self.assertIn(hashlib.sha256(b"candidate").hexdigest(), report)
 

@@ -25,7 +25,8 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
 
-private const val REPO = "thekozugroup/dorsal"
+private const val REPO = "thekozugroup/Dorsal"
+private const val GITHUB = "https://github.com/"
 private const val LATEST = "https://api.github.com/repos/$REPO/releases/latest"
 private const val MAX_METADATA = 256L * 1024
 private const val MAX_APK = 128L * 1024 * 1024
@@ -40,16 +41,24 @@ internal fun MessageDigest.finishHex() = digest().joinToString("") { "%02x".form
 
 private fun invalid(): Nothing = throw UpdateFailure("GitHub returned invalid release details. Try again later.")
 
-internal data class DorsalRelease(val version: String, val tag: String, val size: Long, val sha256: String?) {
+internal data class DorsalRelease(
+    val version: String,
+    val tag: String,
+    val size: Long,
+    val sha256: String?,
+    private val repository: String = REPO
+) {
     init {
+        // GitHub may vary the spelling of these two segments. Reject Unicode case aliases.
+        if (repository.any { it.code > 127 } || !repository.equals(REPO, ignoreCase = true)) invalid()
         if (!stable.matches(version) || tag.removePrefix("v") != version) invalid()
         if (size !in 1..MAX_APK) throw UpdateFailure("The APK is empty or larger than 128 MB.")
         if (sha256 != null && !sha256.matches(Regex("[0-9a-f]{64}"))) invalid()
     }
 
-    val pageUrl get() = "https://github.com/$REPO/releases/tag/$tag"
+    val pageUrl get() = "$GITHUB$REPO/releases/tag/$tag"
     val fileName get() = "Dorsal-$version.apk"
-    val assetUrl get() = "https://github.com/$REPO/releases/download/$tag/$fileName"
+    val assetUrl get() = "$GITHUB$repository/releases/download/$tag/$fileName"
 }
 
 private fun newer(version: String, installed: String): Boolean {
@@ -79,8 +88,11 @@ private fun parseRelease(json: JSONObject, installed: String): DorsalRelease? {
             if (!value.startsWith("sha256:")) invalid()
             value.removePrefix("sha256:").lowercase()
         }
-        val release = DorsalRelease(version, tag, size, digest)
-        if (asset.opt("browser_download_url") != release.assetUrl) invalid()
+        // Compare the raw string before a URL parser can normalize escapes, ports or dot segments.
+        val url = asset.opt("browser_download_url") as? String ?: invalid()
+        val repository = url.removePrefix(GITHUB).substringBefore("/releases/")
+        val release = DorsalRelease(version, tag, size, digest, repository)
+        if (url != release.assetUrl) invalid()
         return release
     }
     return null

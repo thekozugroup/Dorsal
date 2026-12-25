@@ -31,8 +31,8 @@ import java.util.concurrent.TimeUnit
 class GitHubUpdatesTest {
     @get:Rule val cache = TemporaryFolder()
     private val folder get() = File(cache.root, "updates")
-    private val api = "https://api.github.com/repos/thekozugroup/dorsal/releases/latest"
-    private val releases = "https://github.com/thekozugroup/dorsal/releases"
+    private val api = "https://api.github.com/repos/thekozugroup/Dorsal/releases/latest"
+    private val releases = "https://github.com/thekozugroup/Dorsal/releases"
     private val cdn = "https://release-assets.githubusercontent.com/download?signature=test"
     private val hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" // SHA-256 of abc
     private val release = DorsalRelease("0.7.0", "v0.7.0", 3, hash)
@@ -86,8 +86,8 @@ class GitHubUpdatesTest {
             assertEquals(release, client.check("0.6.0"))
             assertEquals("abc", client.download(release, cache.root).file.readText())
             assertEquals(2, server.requestCount)
-            assertEquals("/repos/thekozugroup/dorsal/releases/latest", server.takeRequest().path)
-            assertEquals("/thekozugroup/dorsal/releases/download/v0.7.0/Dorsal-0.7.0.apk", server.takeRequest().path)
+            assertEquals("/repos/thekozugroup/Dorsal/releases/latest", server.takeRequest().path)
+            assertEquals("/thekozugroup/Dorsal/releases/download/v0.7.0/Dorsal-0.7.0.apk", server.takeRequest().path)
         }
     }
 
@@ -102,6 +102,54 @@ class GitHubUpdatesTest {
         assertNull(requests.single().header("Authorization"))
         assertNull(requests.single().header("Cookie"))
         assertEquals(15_000L, TimeUnit.NANOSECONDS.toMillis(call.timeout().timeoutNanos()))
+    }
+
+    @Test fun downloadsFromTheExactAsciiRepositorySpellingReturnedByGitHub() = runBlocking {
+        for (repository in listOf("thekozugroup/Dorsal", "thekozugroup/dorsal", "THEKOZUGROUP/DORSAL",
+            "TheKozuGroup/dOrSaL")) {
+            val url = "https://github.com/$repository/releases/download/v0.7.0/Dorsal-0.7.0.apk"
+            reply(latest(apk = asset().put("browser_download_url", url)).toString())
+            val offer = requireNotNull(updates.check("0.6.1"))
+            assertEquals(url, offer.assetUrl)
+            assertEquals("$releases/tag/v0.7.0", offer.pageUrl)
+            reply("abc")
+            assertEquals(hash, updates.download(offer, cache.root).sha256)
+            assertEquals(listOf(api, url), requests.takeLast(2).map { it.url.toString() })
+        }
+        assertEquals(8, requests.size)
+    }
+
+    @Test fun caseToleranceNeverExtendsToUnicodeCredentialsOrOtherPathSegments() = runBlocking {
+        val url = release.assetUrl
+        val bad = listOf(
+            url.replace("thekozugroup", "the\u212Aozugroup"), // Kelvin sign folds to ASCII k
+            url.replace("Dorsal/", "Dor\u017Fal/"), // long s folds to ASCII s
+            url.replace("thekozugroup", "anotherowner"),
+            url.replace("Dorsal/", "Dorsal-fork/"),
+            url.replace("https:", "HTTPS:"),
+            url.replace("github.com", "GitHub.com"),
+            url.replace("github.com", "github.com:443"),
+            url.replace("github.com", "name:pass@github.com"),
+            url.replace("github.com", "github.com@other.test"),
+            url.replace("thekozugroup", "%74hekozugroup"),
+            url.replace("Dorsal/", "%44orsal/"),
+            url.replace("/Dorsal/", "%2FDorsal/"),
+            url.replace("/Dorsal/", "/other/../Dorsal/"),
+            url.replace("/Dorsal/", "//Dorsal/"),
+            url.replace("/releases/", "/Releases/"),
+            url.replace("/download/", "/Download/"),
+            url.replace("/v0.7.0/", "/V0.7.0/"),
+            url.replace("/Dorsal-", "/dorsal-"),
+            url.replace(".apk", ".APK"),
+            url.replace(".apk", "%2Eapk"),
+            url + "#fragment", url + "/", url + " "
+        )
+        for (candidate in bad) {
+            assertNotEquals(url, candidate)
+            reply(latest(apk = asset().put("browser_download_url", candidate)).toString())
+            failure { updates.check("0.6.1") }
+        }
+        assertEquals(List(bad.size) { api }, requests.map { it.url.toString() })
     }
 
     @Test fun stableTagsUseNumericOrderingAcrossAllThreeComponents() = runBlocking {
@@ -127,7 +175,7 @@ class GitHubUpdatesTest {
     @Test fun rejectsNonCanonicalUrlsMalformedDigestsAndInvalidSizes() = runBlocking {
         val url = release.assetUrl
         val unsafe = listOf(url.replace("https:", "http:"), url.replace("github.com", "github.com.test"),
-            url.replace("dorsal/", "other/"), url + "?download=1", url.replace("v0.7.0", "0.7.0"))
+            url.replace("Dorsal/", "other/"), url + "?download=1", url.replace("v0.7.0", "0.7.0"))
         val bad = unsafe.map { asset().put("browser_download_url", it) } +
             listOf(0, -1, 134217729, 3.5, "3").map { asset().put("size", it) } +
             listOf("sha256:123", "md5:$hash", "sha256:" + "z".repeat(64), true).map { asset().put("digest", it) }

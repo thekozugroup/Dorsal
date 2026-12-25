@@ -1,6 +1,7 @@
 package dev.dorsal
 
 import android.os.Build
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -9,9 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -26,24 +25,11 @@ internal fun FrostTone.fill(scheme: ColorScheme) = when (this) {
     FrostTone.DISABLED -> scheme.surfaceVariant.copy(alpha = .75f)
 }
 
-internal fun FrostTone.reflection(dark: Boolean) = Color.White.copy(alpha = when (this) {
-    FrostTone.ACTION -> if (dark) .38f else .11f
-    FrostTone.DOCK -> if (dark) .09f else .66f
-    FrostTone.CONTROL -> if (dark) .065f else .55f
-    FrostTone.QUIET -> if (dark) .045f else .42f
-    FrostTone.DISABLED -> .02f
-})
-
-/**
- * The content and dock occupy separate layout slots. Only the two soft lights lie
- * behind them. Tint this already diffuse backdrop and catch light on the upper face
- * without copying the window, blurring text, or allocating a buffer per button.
- */
+/** One translucent fill per control. The dock has its own slot above the system insets. */
 @Composable
 internal fun Modifier.frosted(tone: FrostTone, shape: Shape = CircleShape): Modifier {
     val scheme = MaterialTheme.colorScheme
     val body = tone.fill(scheme)
-    val sheen = tone.reflection(scheme.background.luminance() < .5f)
     val elevation = when (tone) {
         FrostTone.DOCK -> 12.dp
         FrostTone.CONTROL, FrostTone.ACTION -> 3.dp
@@ -54,17 +40,7 @@ internal fun Modifier.frosted(tone: FrostTone, shape: Shape = CircleShape): Modi
     // Pie and later let us tint both shadows. Keep the same translucent fill on every API.
     val raised = if (Build.VERSION.SDK_INT >= 28 && elevation > 0.dp) shadow(elevation, shape, clip = true, ambientColor = shade,
         spotColor = shade) else clip(shape)
-    return raised.drawWithCache {
-        val light = Brush.radialGradient(
-            colors = listOf(sheen, sheen.copy(alpha = 0f)),
-            center = Offset(size.width * .29f, 0f),
-            radius = maxOf(size.width * .66f, size.height * 1.2f, 1f)
-        )
-        onDrawBehind {
-            drawRect(body)
-            drawRect(light)
-        }
-    }
+    return raised.background(body)
 }
 
 @Composable

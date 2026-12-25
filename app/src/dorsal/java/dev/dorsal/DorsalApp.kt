@@ -31,7 +31,7 @@ import kotlin.math.roundToInt
 internal enum class Page { HOME, HISTORY, FORGE, APPS, SETTINGS, SAVED, DEVICE, TOOLS, DISPLAY, HEALTH, UPDATES }
 
 @Composable
-internal fun DorsalApp(model: DorsalModel, ambientTime: LongState = rememberLightClock()) {
+internal fun DorsalApp(model: DorsalModel) {
     var tab by rememberSaveable { mutableStateOf(Page.HOME) }
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
     var checkAfterPairing by rememberSaveable { mutableStateOf(false) }
@@ -116,7 +116,7 @@ internal fun DorsalApp(model: DorsalModel, ambientTime: LongState = rememberLigh
         }
     }
 
-    DorsalTheme(ambientTime) {
+    DorsalTheme {
         val keyboard = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
         Viewport { scrollDock ->
             Pages(page) { shown ->

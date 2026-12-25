@@ -6,7 +6,6 @@ import android.os.Looper
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.*
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -53,9 +52,8 @@ class UpdatesTest {
             assertEquals("abc", apk.readText())
             require(!reject) { "Unverified package" }
         }
-        val time = mutableLongStateOf(0L)
         ui.setContent {
-            DorsalTheme(time) {
+            DorsalTheme {
                 Column(Modifier.fillMaxSize().padding(20.dp)) { Updates(controller) }
             }
         }
@@ -82,15 +80,14 @@ class UpdatesTest {
 
     @Test fun openUpdatesFromSettingsAndReturnWithoutARequest() {
         val model = ViewModelProvider(ui.activity)[DorsalModel::class.java]
-        val time = mutableLongStateOf(0L)
         val restore = StateRestorationTester(ui)
-        restore.setContent { DorsalApp(model, time) }
+        restore.setContent { DorsalApp(model) }
         ui.onNodeWithContentDescription("Settings").performClick()
         ui.onNodeWithText("Updates").performScrollTo().performClick()
         ui.onNodeWithText("Check for updates").assertIsDisplayed()
         restore.emulateSavedInstanceStateRestore()
         ui.onNodeWithText("Check for updates").assertIsDisplayed()
-        ui.onNodeWithText("thekozugroup/dorsal").assertIsDisplayed()
+        ui.onNodeWithText("thekozugroup/Dorsal").assertIsDisplayed()
         assertEquals(UpdateStatus.Idle, model.updates.status)
         ui.onNodeWithContentDescription("Go back").performClick()
         ui.onNodeWithContentDescription("Settings").assertIsSelected()

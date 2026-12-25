@@ -11,7 +11,7 @@ import sys
 MAX_APK = 128 * 1024 * 1024
 PART = r"(?:0|[1-9][0-9]{0,8})"
 STABLE = re.compile(rf"{PART}\.{PART}\.{PART}")
-RELEASES = "https://github.com/thekozugroup/dorsal/releases"
+RELEASES = "https://github.com/thekozugroup/Dorsal/releases"
 
 
 def sdk(*args):

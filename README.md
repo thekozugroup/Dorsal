@@ -2,13 +2,13 @@
 
 Use your Flipper Zero as the interface for an assistant that runs on your Android phone. Choose a task with the physical buttons and read the result on the Flipper’s display. You can also ask a question on your phone and pin a set of checks to the hardware menu.
 
-This snapshot predates the repository capitalization fix. If you installed 0.7.2, open the signed APK for version 0.7.3 or later over your existing app once.
+**[Download Dorsal 0.7.3 for Android](https://github.com/thekozugroup/Dorsal/releases/download/v0.7.3/Dorsal-0.7.3.apk)** · Android 8.0 or later · [Release notes and checksum](https://github.com/thekozugroup/Dorsal/releases/tag/v0.7.3)
 
 ![Dorsal chat, conversation history, Forge, Apps and Settings](docs/screens.png)
 
 This directory is a standalone Android Studio project. It includes **Vesper Device**, a smaller Bluetooth diagnostics edition based on the original V3SP3R interface. The two editions have separate app IDs. You can keep both installed. Connect only one app to the Flipper at a time.
 
-[GitHub releases](https://github.com/thekozugroup/dorsal/releases) · [Setup and app journeys](docs/JOURNEYS.md) · [Quality review](QA.md)
+[GitHub releases](https://github.com/thekozugroup/Dorsal/releases) · [Setup and app journeys](docs/JOURNEYS.md) · [Quality review](QA.md)
 
 ## First use
 
@@ -22,7 +22,7 @@ Flipper controls require firmware with virtual display input forwarding (RPC 0.2
 
 ## Five pages
 
-The frosted dock has five icons from left to right. Each has a spoken label and a selected state. The two soft colors in opposite corners come from the dolphin. Turn on **Remove animations** in Android accessibility settings or **Battery Saver** to hold the background still. The movement also stops when Dorsal loses focus or leaves the foreground.
+The frosted dock has five icons. Each has a spoken label and a selected state. The page background stays a single color in light and dark mode. The selection moves between tabs without changing the touch targets. Android’s **Remove animations** setting can turn off the transitions.
 
 * **Chat** lets you send a question or use the plus button for a specific task. Tap the dolphin for the current device and its physical controls.
 * **History** lets you search by device or message and read saved chats offline. Reconnect the same Flipper to continue. Use the trash button inside a conversation to delete one, or on the unfiltered list to clear all. Each deletion needs confirmation.
@@ -32,9 +32,9 @@ The frosted dock has five icons from left to right. Each has a spoken label and 
 
 ## Updating Dorsal
 
-If you have 0.6.1 or earlier, open the latest signed APK on your phone to upgrade in place. This adds the Updates page for future releases.
+**Using 0.7.2 or earlier?** Download the signed 0.7.3 APK above and open it once over the existing app. Leave the old app installed to keep your chats, settings and blueprints. Early builds either lack the Updates page or expect a lowercase repository name. Starting with 0.7.3, Dorsal recognizes GitHub’s current capitalization.
 
-Open **Settings → On this phone → Updates**. Choose **Check for updates** to ask [thekozugroup/dorsal](https://github.com/thekozugroup/dorsal) for its latest stable GitHub release. If a newer APK is available, review the notes and tap **Download**. You can cancel a check or download. Dorsal makes no scheduled update requests. Checking and downloading use GitHub directly and never use your model provider or its API key.
+Open **Settings → On this phone → Updates**. Choose **Check for updates** to ask [thekozugroup/Dorsal](https://github.com/thekozugroup/Dorsal) for its latest stable GitHub release. If a newer APK is available, review the notes and tap **Download**. You can cancel a check or download. Dorsal makes no scheduled update requests. Checking and downloading use GitHub directly and never use your model provider or its API key.
 
 Dorsal checks the file size, the SHA-256 digest when GitHub supplies it, and the app identity, version and signing certificates. If Android asks, allow installs from Dorsal, return and choose **Install**. Android opens its own confirmation screen. Dorsal never installs a release silently. You can turn the permission off again afterward. See [release requirements](docs/UPDATES.md) for the expected filenames and version format.
 
@@ -114,6 +114,6 @@ UI tests use Robolectric with native Skia. Android 15 covers the primary journey
 * `android-all-instrumented-11-robolectric-6757853-i7.jar`
 * `android-all-instrumented-15-robolectric-12650502-i7.jar`
 
-To reproduce the motion previews, set `DORSAL_MOTION_FRAMES=1` and `DORSAL_TAB_FRAMES=1` and run `./gradlew :app:testDorsalDebugUnitTest --tests dev.dorsal.LightRenderTest --rerun-tasks`. Each theme produces 288 PNGs under `app/build/renders/motion`, sampled at 12 frames per second over 24 seconds. The `tabs` subdirectory contains a 200-frame tour with a 32 ms step. The tests set deterministic times for capture. They exercise the running clock separately.
+To reproduce the tab preview, set `DORSAL_TAB_FRAMES=1` and run `./gradlew :app:testDorsalDebugUnitTest --tests dev.dorsal.LightRenderTest --rerun-tasks`. The `app/build/renders/motion/tabs` directory receives a 200-frame tour with a 32 ms step. It shows how pages and selected icons move. Frame times in this preview are simulated.
 
 See [QA](QA.md) for review scores and limits and [tools](tools/README.md) for test summaries and Android frame measurements. [Notice](NOTICE.md) identifies the upstream sources and [license](LICENSE).

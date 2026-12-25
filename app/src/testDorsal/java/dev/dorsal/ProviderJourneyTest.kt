@@ -317,6 +317,31 @@ class ProviderJourneyTest {
         assertTrue(requests.isEmpty())
     }
 
+    @Test fun backingUpAndCorrectingAnUnfinishedKeyKeepsTheServerAndModel() {
+        tab("Settings")
+        field("Custom").performClick()
+        field("Model ID").performTextReplacement("studio/example")
+        field("API endpoint").performClick().performTextReplacement("https://one.test/v1")
+        val key = field("API key · optional")
+        key.performClick().performTextInput("st")
+        // Backspace, retype and replace the most recent character while focused.
+        for (partial in listOf("s", "st", "sk", "s", "", "ht", "htt", "ht", "hk")) {
+            key.performTextReplacement(partial)
+            assertEquals("studio/example", value("Model ID"))
+            assertEquals("https://one.test/v1", value("API endpoint"))
+        }
+        settleDiscovery()
+        key.assertIsFocused()
+        assertTrue(requests.isEmpty())
+        key.performTextReplacement("fixture-corrected")
+        key.performImeAction()
+        settleDiscovery()
+        assertEquals("Bearer fixture-corrected", requests.poll(3, TimeUnit.SECONDS)?.header("Authorization"))
+        ui.onNodeWithText("Save settings").assertIsEnabled()
+        assertTrue(requests.isEmpty())
+    }
+
+
     @Test fun removingEvenASingleCharacterKeyAfterRefocusScrubsPlainCopies() {
         tab("Settings")
         field("Custom").performClick()

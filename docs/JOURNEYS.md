@@ -4,9 +4,9 @@ The first useful result depends on why someone opens Dorsal. A returning owner m
 
 This review applies Code with Beto’s [mobile UI](https://github.com/code-with-beto/skills/tree/246e0c74d8e5752987cf84f3f54b7c92a40f2218/plugins/code-with-beto/skills/cwb-mobile-ui), [onboarding](https://github.com/code-with-beto/skills/tree/246e0c74d8e5752987cf84f3f54b7c92a40f2218/plugins/code-with-beto/skills/cwb-onboarding) and [app icon](https://github.com/code-with-beto/skills/tree/246e0c74d8e5752987cf84f3f54b7c92a40f2218/plugins/code-with-beto/skills/app-icon) guidance. [QA](../QA.md) records release verification separately.
 
-## Dorsal 0.7.2 visual review
+## Dorsal 0.7.3 visual review
 
-The user should be able to switch tasks without losing their place. One background now stays behind all five pages. The brighter aqua sits at the upper left. A smaller amber glow sits at the lower right. Frosted buttons use a translucent fill and a soft reflection above the diffuse backdrop. This keeps the text sharp and avoids copying or blurring each frame. The 2 dp separation and rounded row groups carry over from 0.5.0.
+The background stays still while you navigate. Each page uses the same solid light or dark color. Translucent buttons and the five-icon dock use a uniform fill. Selected tabs keep their moving highlight. Rounded groups have 2 dp between rows and no divider strokes. The launcher and the NFC note preview also have solid backgrounds.
 
 | Intent | What changed | What to verify |
 | --- | --- | --- |
@@ -16,6 +16,7 @@ The user should be able to switch tasks without losing their place. One backgrou
 | Use a keyboard or screen reader | Keyboard focus can move through the five tabs. Only the latest active answer is a live region. | Activate a tab with Enter. Opening an archive must not announce earlier replies as new ones. |
 | Use a local model | Custom accepts paths, spaces and Unicode model names. The form explains invalid fields even with no key. | Save a keyless model. Reload a normalized URL with a non-English gateway path. |
 | Choose a model without knowing its ID | The server list appears after editing the address or key. Search runs on the phone. Typing a model ID remains available. | Pause mid-address and verify that there is no request. Finish editing and choose a result. A trailing slash on the same destination keeps the key. Switching gateways clears it and the list. |
+| Correct an API key | Editing the last character of an unfinished key keeps an ordinary address and model ID intact. Discovery waits for editing to finish. | Enter `studio/example` as the model. In the key field type `st`, backspace, then finish entering the key. Check that the model is still there and the server sees a single lookup. |
 | Enter a known model ID | Typing a model ID cancels a pending automatic lookup. The Save button moves with the form when changing providers. | Enter an ID directly after tapping Next. Check that Refresh can still open the list without changing the ID. Switch to On device and verify the form collapses. |
 | Search a large model catalog | Search runs in the background for more than 32 models. The current list stays in place while a new query runs. Only rows matching the latest search are selectable. | Search a 2,048-model list for a mixed-case Unicode name. Clear a search after scrolling and verify the first row returns. The server should see a single request. |
 | Pause while configuring the assistant | Settings, Chat and Forge identify the saved destination while there are unsaved edits. Discard restores the saved provider. | Start with a saved server. Select On device without saving, switch to Chat and verify that the notice still identifies the server. Save and confirm the notice clears. |
@@ -27,7 +28,7 @@ The user should be able to switch tasks without losing their place. One backgrou
 | Find an app outside the current filter | A search that matches an app in another category offers **Search all categories**. | Enter a title while a different category is selected. Widen the search and confirm that the title and results remain on screen. |
 | Use the Flipper as the main screen | Instructions on the phone follow the selection, pages and file review. Only meaningful demo actions are enabled. | Run a task, read a result, repeat it and return to the menu. Review a pinned blueprint without sending it. |
 | Check the device while another task runs | Health check waits for the task to finish. Leaving the page drops a queued request. | Stay on the page to see a new report. Repeat while leaving the page and check that no extra report is created. |
-| Reduce motion | A single clock moves only the two background layers. Android settings, focus and lifecycle govern it. | Pause and resume, rotate, enable Battery Saver and turn off animations. Buttons should still respond. |
+| Reduce motion | The background is static. Page transitions and the selected tab follow the Android animation scale. | Check that the empty space stays the same color while idle. Disable animations and verify that selecting a tab still changes the page. |
 
 The [quality review](../QA.md) separates tests that ran from checks still requiring a physical phone, a Flipper or a live provider account.
 

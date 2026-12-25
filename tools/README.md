@@ -7,7 +7,7 @@ These helpers use Python 3.8+ and its standard library. Run the commands in the 
 Put Android SDK Build Tools 35 or newer on `PATH`. Choose a previous signed APK you already trust and the candidate for the [release](../docs/UPDATES.md).
 
 ```sh
-python3 -B tools/check_release.py --previous /path/to/Dorsal-0.7.1.apk /path/to/Dorsal-0.7.2.apk
+python3 -B tools/check_release.py --previous /path/to/Dorsal-0.7.2.apk /path/to/Dorsal-0.7.3.apk
 python3 -B tools/test_check_release.py
 ```
 

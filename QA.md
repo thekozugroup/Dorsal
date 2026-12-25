@@ -1,10 +1,10 @@
-# Dorsal 0.7.2 quality review
+# Dorsal 0.7.3 quality review
 
 ## Release checks
 
-**318/318 Android project tests passed** in 40 suites, with no skips. All 18 verification tool tests passed. Both editions passed Android lint with zero errors and four dependency update notices each. See the [journey review](docs/JOURNEYS.md), [Forge guide](docs/FORGE.md), [Momentum notes](docs/MOMENTUM.md) and [app catalog](docs/APPS.md).
+**328/328 Dorsal project tests passed** in 40 suites, with no skips. The separate Vesper Device UI test and all 18 verification tool tests passed. Both editions passed Android lint with zero errors and four dependency update notices each. See the [journey review](docs/JOURNEYS.md), [Forge guide](docs/FORGE.md), [Momentum notes](docs/MOMENTUM.md) and [app catalog](docs/APPS.md).
 
-The R8 release APK is 1,639,626 bytes. The package is `dev.dorsal`, version code 10, Android 8.0 or later. Android Build Tools 35.0.0 checked the manifest, launcher, non-debuggable flag, ZIP alignment, V2 and V3 signatures. The signing certificate's SHA-256 fingerprint is `4d6bf03d15eb28726c85125e0c0114843c93bb517d30d9aba474e534c572da54`. Dorsal 0.5.0 and 0.7.2 use the same signing identity and package. The only permission added since 0.5.0 is `REQUEST_INSTALL_PACKAGES`, used to open Android’s installer at the user’s request. Signing material stays outside the source.
+The R8 release APK is 1,623,242 bytes. The package is `dev.dorsal`, version code 11, Android 8.0 or later. Android Build Tools 35.0.0 checked the manifest, launcher, non-debuggable flag, ZIP alignment, V2 and V3 signatures. The signing certificate's SHA-256 fingerprint is `4d6bf03d15eb28726c85125e0c0114843c93bb517d30d9aba474e534c572da54`. Dorsal 0.5.0 and 0.7.3 use the same signing identity and package. The only permission added since 0.5.0 is `REQUEST_INSTALL_PACKAGES`, used to open Android’s installer at the user’s request. Signing material stays outside the source.
 
 ## What passed
 
@@ -12,30 +12,87 @@ The [reporting tool](tools/README.md) matches individual Gradle XML results to t
 
 | Automated area | Passed | Rate |
 | --- | ---: | ---: |
-| Design | 23/23 | 100% |
-| UX | 77/77 | 100% |
-| Capability | 151/151 | 100% |
+| Design | 24/24 | 100% |
+| UX | 78/78 | 100% |
+| Capability | 153/153 | 100% |
 | Bluetooth | 63/63 | 100% |
-| Performance engineering | 4/4 | 100% |
+| Performance engineering | 10/10 | 100% |
+
+## Field readiness
+
+These are engineering judgments out of 100. The earlier column comes from the 0.5.0 review. The team kept points open where physical device testing or a hosted model account is still required. These estimates are separate from the pass rates above.
+
+| Area | 0.5.0 | 0.7.3 | Remaining evidence |
+| --- | ---: | ---: | --- |
+| Design | 97 | 99 | Vendor cutouts, contrast and keyboard behavior on physical screens |
+| User experience | 91 | 94 | TalkBack use, real pairing and locked-phone workflows with a Flipper |
+| Capability in the documented scope | 93 | 96 | Live hosted providers and launching installed files on physical hardware |
+| Bluetooth reliability | 92 | 95 | Pairing, radio interference and drop recovery on stock and Momentum firmware |
+| Performance readiness | 76 | 78 | Phone latency, frame pacing and battery use over a live session |
+
+Design and UX gained points for keeping the two setup actions reachable, retaining selection after search and rotation, large-text handling and keyboard navigation. Capability improved through offline intent corrections, custom model discovery and live tool selection on both local API formats. Bluetooth improved with cancellation, stale callbacks, bond loss and interrupted operation tests. Dorsal exposes 14 tasks, 16 of the 30 upstream app shortcuts and three Forge templates. The original app and its unrestricted command pipeline are outside this build.
+
+Performance assigns 24/25 to local processing, 19/20 to queueing and retention, 20/20 to request efficiency, 15/15 to deadlines and backoff and 0/20 to physical measurements. The request score reflects the exact call counts in the tested workflows. Reusing the same successful reply within one request preserves the result while avoiding redundant round trips. Software emulation cannot establish phone timing or energy use.
 
 ## What changed during review
 
+* **GitHub releases.** GitHub reports the repository as `thekozugroup/Dorsal`. Earlier clients required a lowercase spelling and could reject the correct asset. The updater now handles ASCII capitalization differences in the owner and repository only. Tests send four allowed spellings through the check and download path and reject 23 altered URLs, including changes to the tag, filename, host, port or Unicode characters. Older installations need a one-time [manual upgrade](docs/UPDATES.md).
+
 * **Active assistant.** Until you save, Chat and Forge identify the profile they actually use. Discard resets the draft. Late field and provider events that follow Save or Discard in the same frame are ignored. The compact test checks the notice and Send at 640 × 320 dp with the keyboard open.
-* **Large lists.** Search in catalogs larger than 32 models runs off the UI thread. The 2,048-entry test changes the query from a long common prefix to a mixed-case Korean and English model name. The last ID is selectable with one network request. Clearing another search returns to the first result. Typing an ID during an explicit refresh keeps that request alive. A correction to the first key character preserves ordinary address and model text.
+* **Large lists.** Search in catalogs larger than 32 models runs off the UI thread. The 2,048-entry test changes the query from a long common prefix to a mixed-case Korean and English model name. The last ID is selectable with one network request. Clearing another search returns to the first result. Typing an ID during an explicit refresh keeps that request alive. The new correction test first reproduced an erased model ID after backspacing from `st` to `s`. It now checks nine edits, including prefixes shared with the server or model. Both fields survive and discovery uses the final key once.
 * **Update integrity.** The download records a local SHA-256 in the same pass as the file write. Returning from settings and tapping Install compare cached bytes with the original file even without a published digest. Tests replace the file with different bytes of the same length. The [offline release verifier](tools/README.md) also checks the APK against the previous signer, code and version before publication.
 * **List corners.** Hardware-accelerated rendering in the Android 8 guest previously lost the outside radius when child rows clipped their own corners. A cached canvas path now applies the group shape on Android 8. Native Android 8 and 15 render tests compare pixels at both the outer and inner edges.
 * **Model selection.** The setup form expands and collapses over 180 ms. Choosing a manual ID cancels a pending automatic lookup. Refresh remains available. Appending text to a key after refocusing clears copies of the previous key in plain fields. Continued typing in the same field preserves ordinary matches with a short prefix.
+* **Forge.** The empty editor introduces its example with “Try” so it is easier to tell a suggestion from an entered prompt. The test checks that the action stays disabled until you enter a request.
 * **Chat history.** A search returning only demo chats now explains when they disappear. A mixed list distinguishes temporary chats from saved ones.
-* **Animation cost.** The app leaves at least 150 ms between background updates and limits the phase change to 200 ms after a long frame. The idle clock was previously set to 50 ms. The animation test checks both elapsed time and tick count. The dock and foreground still update at the display cadence.
-
+* **Solid surfaces.** Light and dark mode now use a single page color, `#ECF1F5` and `#10151A` respectively. The activity launch window uses the same color. The launcher background and NFC note also use solid fills. There is no background animation timer. Checks on Android 8, 11 and 15 sample the interiors of the translucent controls and compare them to the expected composite.
 * **Custom servers.** Discovery waits until editing finishes. It looks up the models route on the same server and keeps manual entry available. A trailing slash on the same validated address retains the key. Replacing the address clears it. Tests cover unauthorized responses, cancellation, redirects, malformed lists, data limits, filtered results and credentials pasted into other fields.
 * **Updates.** The app asks the public Dorsal repository for a stable release when the user requests it. Tests cover response errors, release metadata, allowed asset locations, file length and optional digest, Android package and signer checks, cancellation and cache eviction. Returning from Android’s permission screen requires another tap. See [release requirements](docs/UPDATES.md).
-* **Page changes.** The two pages fade through a shared background. The selected dock icon changes tint where the moving pill covers it. Tests check multiple intermediate positions, constant touch bounds and redirecting the movement during a second tap. A 200-frame capture includes the five transitions. Sampling 288 uncompressed frames in each theme at 12 Hz showed a maximum step of one RGB level per channel at the two corner points and no change at the center point. Chat restores a scrolled reading position until a new turn arrives. The Apps search can extend to other categories. The physical controls describe the current menu, result or file review.
+* **Page changes.** The two pages fade through a shared background. The selected dock icon changes tint where the moving pill covers it. Tests check multiple intermediate positions, constant touch bounds and redirecting the movement during a second tap. A 200-frame capture includes the five transitions. All 336,000 sampled pixels in the two page margins matched the light background across the 200 frames. The dark theme also kept the same color in the margins on all five pages. Chat restores a scrolled reading position until a new turn arrives. The Apps search can extend to other categories. The physical controls describe the current menu, result or file review.
 * **Controls.** The first short landscape render had no room for apps below the filters. Apps and History now fit the search bar next to the page actions. The saved answer fits above Connect. At 2× text on 320 × 600 dp both setup actions are visible. At 280 dp wide, each tab keeps a 48 dp target. At 240 dp the dock scrolls. Keyboard Tab and Enter move between pages. Archived messages carry no live-region announcement.
-* **Motion.** The two colors come from the dolphin, aqua `#62D4EE` and amber `#F8A753`. The 24 s and 31 s paths loop together after 744 s. A timestamp drives transformations of two cached layers. The foreground neither moves nor recomposes on a tick. When the window loses focus, the activity pauses, Battery Saver starts or animations are disabled, the clock stops. A saved phase prevents a jump after recreation. Tests cover listener cleanup on Android 8, 11 and 15 and compare native pixels in tall, short and square windows.
-* **Legibility.** Tests sampled 9,020 combinations of theme, light intensity, text, controls, press states and selection indicators. The lowest computed text ratios were 5.50 to 1 in light mode and 5.29 to 1 in dark mode. The minimum requirement is 4.5 to 1 for text and 3 to 1 for selection indicators. These checks cover color values rather than individual antialiased edge pixels.
+* **Reduced motion.** Native rendering tests compare idle frames in portrait, short landscape and square windows. An empty background in either theme must match a bitmap of one opaque color. Tests also check for unexpected foreground recomposition and restore an actionable 48 dp button at zero animation scale on Android 8, 11 and 15.
+* **Legibility.** The contrast tests check 141 pairs per theme, including text, controls, pressed states and selection indicators. The lowest computed text ratios were 5.94 to 1 in light mode and 6.54 to 1 in dark mode. The thresholds are 4.5 to 1 for text and 3 to 1 for selection indicators. These checks use the source colors and exclude antialiased edges.
 * **Device.** A lost bond no longer presents a stale Paired label. Queued display packets cannot resume after disposal. A cancelled Forge transfer can stop before directory creation. The app does not replay a missing acknowledgement. The request that reads battery, voltage, firmware, hardware and compatibility now uses three distinct RPCs in place of six. The same question repeated starts with fresh data. Failed readings, clock samples and pings are never cached.
 * **Assistant.** The word “current” in a time or firmware question used to trigger a separate power check. Every menu title and example now has a routing test. The cloud form accepts keyless local model paths and names containing spaces. A normalized Korean gateway path survives saving and reopening. A bad custom URL or model ID now gets a specific hint. The tests use synthetic inputs and check credential isolation.
+
+## Android 8 and 15 on the signed 0.7.3 release
+
+The Android package manager installed version 0.7.3, code 11, over 0.7.2, code 10, on both emulators. Each instance kept its original installation time. This was an in-place APK installation. The earlier client expects lowercase release links, so the first upgrade needs to be opened manually. The new Updates page uses `thekozugroup/Dorsal`.
+
+[Android 8 and 15 screenshots](docs/android.png)
+
+### Idle drawing
+
+Both guests used the same motion settings as in 0.7.2. With Updates open, the sampler took a baseline and five readings four seconds apart. Elapsed time includes the cost of collecting the readings. The fresh frame count excludes earlier frames and flagged or incomplete records. The reported change uses Android’s total frame counter, without that filter.
+
+| Guest | 0.7.2 fresh frames | Time | 0.7.3 fresh frames | Time | 0.7.3 reported change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Android 8 | 131 | 22.1 s | 0 | 21.2 s | 0 |
+| Android 15 | 160 | 31.6 s | 0 | 23.4 s | 0 |
+
+### Navigating the five pages
+
+The test tapped Chat, History, Forge, Apps and Settings in order, twice on each emulator. Each tap used the emulator’s touchscreen events. The test collected completed frames between a pre-tap reading and a second reading requested a second after the gesture. The first pass also recorded a screenshot after each sample. Frame duration measures how long Android spent producing a frame. It does not capture the interval from touch to first visible response.
+
+| Guest | Pass | Frames | Median | p95 | Missed deadlines |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Android 8 | 1 | 85 | 86.87 ms | 573.26 ms | Unavailable |
+| Android 8 | 2 | 31 | 274.76 ms | 729.14 ms | Unavailable |
+| Android 15 | 1 | 40 | 455.60 ms | 1530.26 ms | 40/40 |
+| Android 15 | 2 | 47 | 403.76 ms | 914.94 ms | 47/47 |
+
+The AOSP guests ran with CPU emulation and software graphics, without KVM or a hardware GPU. Android 8 does not report per-frame deadlines. These runs establish functional behavior in the emulators. Physical phone testing is needed for responsiveness and battery use.
+
+### What appeared on the emulators
+
+All ten captured pages showed the intended destination. Sampling 11,950 margin pixels across these screenshots found a single page color per theme. Each selected tab was centered within one pixel of its expected location. A second sequence used Android’s animation duration scale of zero. All ten taps selected their intended tabs. The duration scale was restored on both guests. Android 15 missed every reported deadline during the timed navigation trials. Background animation is gone and the idle screens did no observable drawing. Those results alone cannot establish transition speed on phones.
+
+On Android 8, a System UI dialog appeared on resuming the test emulator. Tapping Wait dismissed it. The activity launch recorded 5.45 seconds for Dorsal. Android 15 recorded 7.43 seconds after ahead-of-time compilation. No Dorsal crash or unresponsive-app entry appeared in the inspected event logs. Opening the saved Living room remote on Android 15 restored its LG profile, five selected buttons and 455-byte preview.
+
+In Android 8 Settings, deleting the second character of a synthetic key preserved the saved server and model ID. Two limitations surfaced. The form treated a partial key matching the server or model as a completed one and briefly showed red warnings. Tapping Done also returned focus to the server field, which delayed the lookup. A second trial that edited and submitted the key with the on-screen keyboard reproduced that focus change. Tapping Next on the endpoint field made one authenticated request each time. Both responses contained 2,048 IDs. The server saw no request while the user was typing. These findings prompted another round of provider setup work.
+
+<details>
+<summary>Earlier releases, upgrades and installer exercises</summary>
 
 ## Android runtime testing through 0.7.0
 
@@ -44,7 +101,7 @@ Two isolated AOSP emulators ran signed, minified APKs. Android 8.0 (API 26) used
 * **Installation and state.** Android 15 installed 0.5.0 and accepted later signed versions in place. The test saved a TV remote blueprint, removed Channel up, exported `Living room.ir` using Android’s system picker and checked the 455-byte file and five button names. Reopening Forge after upgrading retained the choices. Android 8 installed 0.6.0, ran the demo health check and reopened a previous demo chat. Earlier Android 8 renders showed an opaque native shadow. Removing tinted elevation on Android versions before 9 fixed the captured artifact.
 * **Provider.** The Android 8 app saved a Custom profile with a synthetic key. After an app upgrade, a loopback OpenAI fixture verified the bearer key, model, prompt and Forge function. It returned a one-button LG blueprint that the app displayed. The credential did not appear in the JSON body. A follow-up test used a four-model catalog, selected an ID containing spaces and recovered from HTTP 401 by entering the fixture credential. A trailing slash originally cleared the credential, so the form now compares validated destinations.
 * **Flipper controls.** In the Android 15 demo, pressing OK showed the sample five-part summary. View chat opened its matching turn marked “From Flipper”. These readings are simulated. No Bluetooth radio was exercised.
-* **Update source.** The public endpoint is `https://api.github.com/repos/thekozugroup/dorsal/releases/latest`. In an offline Android 15 guest, a failed GitHub check offered a retry and survived a change to dark mode. The production release has no route to the QA update service.
+* **Update source.** The endpoint in this earlier build was `https://api.github.com/repos/thekozugroup/dorsal/releases/latest`. In an offline Android 15 guest, a failed GitHub check offered a retry and survived a change to dark mode. The production release has no route to the QA update service.
 * **Installer exercise.** The staging builds used a separate application ID, `dev.dorsal.updateqa`, a separate test signer and a synthetic version step from code 7 to 8. The older staging client redirected its test traffic to a loopback fixture. Both Android versions received matching release metadata, downloaded the 1,615,428-byte APK, verified it and requested the per-app install permission. Returning from Settings displayed a distinct Install button. The Android 8 recheck used one more metadata request and did not fetch the file again. Initially a closed keep-alive connection blocked the next GET on both emulators. Enabling transport recovery for idempotent GETs fixed this on the same service. Provider POSTs and device writes are unchanged.
 * **In-place replacement.** The Android installers both displayed their own confirmation screen. After confirmation, the package manager on each guest reported version 0.7.0, code 8 and the original first installation time. Removing the temporary package revoked its per-app installation permission. A live GitHub asset and the production signer were not part of this staged handoff.
 * **Timing limits.** The first Android 15 launch of 0.5.0 while the guest was under heavy load triggered a 5.02-second focus timeout. Later launches used a settled guest and ahead-of-time compilation on Android 15. A 120-frame sample during software emulation measured 37.13 ms median and 55.60 ms p95 on Android 8. Android 15 recorded 806.40 ms median, 1,023.81 ms p95 and 120/120 missed frame deadlines in an overloaded guest. The Android 8 platform did not provide deadline values. These observations cannot establish responsiveness or power usage on a phone.
@@ -81,7 +138,7 @@ Android also installed Vesper Device 0.3.0 alongside Dorsal. Its initial Bluetoo
 
 **Android 15.** Android accepted the same release APK over 0.7.1. The package manager reported `dev.dorsal`, version 0.7.2, code 10. As on Android 8, the first installation time stayed unchanged. After ahead-of-time compilation, the recorded cold launch took 7.60 seconds in the emulator. Opening the saved Living room remote showed the LG profile, five selected buttons and Channel up still off. The file preview was still 455 bytes. Refreshing Custom against the local Qwen server returned one model with the saved selection marked.
 
-[Android 8 pairing and search, Android 15 model selection, saved blueprint and Updates](docs/android.png)
+[Android 8 pairing and search, Android 15 model selection, saved blueprint and Updates](docs/android-072.png)
 
 ## In-app installer for 0.7.2
 
@@ -90,8 +147,6 @@ The installer exercise used `dev.dorsal.updateqa` with a separate test signer. A
 Both Android 8 and 15 displayed the release, downloaded the file and verified it. The temporary app asked for install permission and returned to a separate Install button. Tapping that button displayed the system confirmation for Dorsal QA. After confirmation, both package managers reported code 10 and the original installation time. The service saw three metadata requests in total, including the Android 8 recheck, and two downloads. Neither request type included provider authorization headers. The temporary app was removed from both guests.
 
 The Android 15 emulator exited during a screen capture on the first attempt, before checking for a release. After restarting, the guest showed unresponsive system and System UI dialogs. Choosing Wait let the test continue through the system installer. The guest logs also recorded failed phone service startups and Bluetooth service crashes in this software environment with no radio. The package observations establish an update in place. They cannot establish hardware connectivity or installer latency on a phone.
-
-After the timing passes the signed Android 15 client sent a request through its saved Custom profile to the loopback Qwen server. The prompt asked for an LG remote named Lounge with only the Power button. The server recorded 4.92 seconds of combined prompt processing and generation. The editor displayed Lounge.ir, LG, Power only, and a 120-byte file preview. No fallback notice appeared and no actual device transfer took place. The test keyboard dropped a suffix on the first rapid injection. The remaining text was entered in small batches and the complete request was checked before sending.
 
 ## Frames on the 0.7.2 release
 
@@ -116,6 +171,10 @@ The two software emulators ran separately at the default animation scale. Androi
 
 The completed navigation and correct dock selection show functional behavior. The long frames are a performance concern. Android 15 missed every reported deadline, even with Updates open and untouched. Android 8 lacked deadline information. Neither measure establishes fluidity on a physical phone. Use the [frame sampler](tools/README.md) on a target phone during repeated tab changes, then repeat with the phone paired and the hardware menu active. Record the phone model, Android version, refresh rate, power mode and firmware with the results.
 
+After the timing passes the signed Android 15 client sent a request through its saved Custom profile to the loopback Qwen server. The prompt asked for an LG remote named Lounge with only the Power button. The server recorded 4.92 seconds of combined prompt processing and generation. The editor displayed Lounge.ir, LG, Power only, and a 120-byte file preview. No fallback notice appeared and no actual device transfer took place. The test keyboard dropped a suffix on the first rapid injection. The remaining text was entered in small batches and the complete request was checked before sending.
+
+</details>
+
 ## Live local model
 
 A separate setup test replayed a public [OpenRouter model list](https://openrouter.ai/api/v1/models) through Dorsal’s compiled discovery client. The snapshot contained 985,157 bytes and all 489 IDs came back in the original order. OpenRouter listed the default model with tool support. [DeepSeek’s tool guide](https://api-docs.deepseek.com/guides/tool_calls) also used the configured model ID. Neither check used a provider key or sent a hosted inference request. Catalogs and model availability can change.
@@ -130,22 +189,6 @@ A separate setup test replayed a public [OpenRouter model list](https://openrout
 The remaining check was one GET to `/v1/models`. All ten read-only tool names were exercised. A successful answer means Dorsal parsed the expected tool set or validated the remote’s profile and buttons. The greeting returned no calls. No tool was connected to a physical device. The probe sent no inference requests to a commercial API. This result describes one model and a finite set of synthetic requests.
 
 The original instructions passed 3 of the first 15 checks on this model. Short instructions that explicitly ask for tool calls and distinguish the requested readings scored 12, 11 and 15 of 15 in three trials. The best version entered the app. Its compiled client also passed 16 additional cases that were outside those trials. The Android test suite below is a separate, repeatable measure. It runs without a live provider.
-
-## Field readiness
-
-These are engineering judgments out of 100. The earlier column comes from the 0.5.0 review. The team kept points open where physical device testing or a hosted model account is still required. These estimates are separate from the pass rates above.
-
-| Area | 0.5.0 | 0.7.2 | Remaining evidence |
-| --- | ---: | ---: | --- |
-| Design | 97 | 99 | Vendor cutouts, contrast and keyboard behavior on physical screens |
-| User experience | 91 | 94 | TalkBack use, real pairing and locked-phone workflows with a Flipper |
-| Capability in the documented scope | 93 | 96 | Live hosted providers and launching installed files on physical hardware |
-| Bluetooth reliability | 92 | 95 | Pairing, radio interference and drop recovery on stock and Momentum firmware |
-| Performance readiness | 76 | 78 | Phone latency, frame pacing and battery use over a live session |
-
-Design and UX gained points for keeping the two setup actions reachable, retaining selection after search and rotation, large-text handling and keyboard navigation. Capability improved through offline intent corrections, custom model discovery and live tool selection on both local API formats. Bluetooth improved with cancellation, stale callbacks, bond loss and interrupted operation tests. Dorsal exposes 14 tasks, 16 of the 30 upstream app shortcuts and three Forge templates. The original app and its unrestricted command pipeline are outside this build.
-
-Performance assigns 24/25 to local processing, 19/20 to queueing and retention, 20/20 to request efficiency, 15/15 to deadlines and backoff and 0/20 to physical measurements. The request score reflects the exact call counts in the tested workflows. Reusing the same successful reply within one request preserves the result while avoiding redundant round trips. Software emulation cannot establish phone timing or energy use.
 
 ## Evidence by suite
 
@@ -164,11 +207,11 @@ Performance assigns 24/25 to local processing, 19/20 to queueing and retention, 
 | ForgeStudioTest | 12 |
 | ForgeTransferTest | 10 |
 | GattHandshakeTest | 2 |
-| GitHubUpdatesTest | 12 |
+| GitHubUpdatesTest | 14 |
 | GroupLayoutTest | 4 |
 | HealthTest | 12 |
 | HistoryTest | 7 |
-| LauncherTest | 1 |
+| LauncherTest | 2 |
 | LightRenderTest | 10 |
 | LightTest | 3 |
 | LinkModelTest | 13 |
@@ -177,12 +220,12 @@ Performance assigns 24/25 to local processing, 19/20 to queueing and retention, 
 | ModelPickerTest | 7 |
 | MomentumDiscoveryTest | 1 |
 | MomentumTest | 4 |
-| MotionPreferenceTest | 3 |
+| MotionPreferenceTest | 9 |
 | PastChatsUiTest | 4 |
 | PhoneAgentTest | 12 |
 | PocketForgeTest | 11 |
 | PreferencesTest | 5 |
-| ProviderJourneyTest | 18 |
+| ProviderJourneyTest | 19 |
 | QrPreviewTest | 1 |
 | RemotePlannerTest | 20 |
 | ReportTest | 7 |
@@ -197,7 +240,7 @@ Performance assigns 24/25 to local processing, 19/20 to queueing and retention, 
 * The Forge tests cover all 189 nonempty TV button selections, 18 reference commands, Android NDEF decoding and a round trip from rendered QR pixels back to the edited link. Other tests exercise a missing card, existing files, partial requests, a lost acknowledgement, incorrect size or checksum and cancellation. Tests verify no automatic replay. Firmware cannot guarantee exclusive creation if another client writes at the same time.
 * Local storage tests cover ordering, search, deletion, retention limits and device matching. The demo simulates hardware and keeps chat temporary. The archive test reopens saved blueprints and checks the stored fields.
 * MockWebServer exercises both OpenAI-compatible formats and the four cloud options. Tests include malformed calls, invented text, changed buttons, provider edits, retries, cancellation and credential isolation. The Keystore fixture injects a test key. No live provider was billed.
-* The native render set includes 51 Android app windows and [36 launcher variants](docs/icon.png). UI tests use Robolectric with native Skia. The grouped list styling follows the supplied Android 17 reference. No physical Android 17 test was performed.
+* The native render set includes 49 Android app windows and [36 launcher variants](docs/icon.png). UI tests use Robolectric with native Skia. The grouped list styling follows the supplied Android 17 reference. No physical Android 17 test was performed.
 
 ## Why a native phone agent
 
@@ -217,20 +260,20 @@ These are **host JVM measurements** using Corretto 17 with a 256 MiB heap. Each 
 
 | Operation | p50, µs | p95, µs |
 | --- | ---: | ---: |
-| Offline routing, two checks | 15.674 | 50.551 |
-| Forge, local TV blueprint | 8.738 | 16.258 |
-| Decode, three replies in 64 bytes | 2.271 | 2.826 |
-| Render, one 128 x 64 menu | 4.202 | 6.429 |
+| Offline routing, two checks | 14.967 | 25.456 |
+| Forge, local TV blueprint | 9.105 | 82.260 |
+| Decode, three replies in 64 bytes | 1.346 | 1.682 |
+| Render, one 128 x 64 menu | 4.352 | 6.697 |
 
 Offline routing used stub callbacks for two checks. Forge parsed a short request and compiled a three-button LG remote. The decoder processed three coalesced replies. Rendering produced one 128 × 64 menu buffer. These figures exclude Bluetooth, Android UI drawing, cloud requests and real device execution. To repeat the workloads, run `./gradlew :app:testDorsalDebugUnitTest --tests dev.dorsal.LocalTimingTest --rerun-tasks` and inspect the LocalTiming lines in the JUnit XML.
 
 ## Design decisions
 
 * **Setup.** Permission requests used to interrupt the first screen. Dorsal asks when discovery begins. A primary button and an offline demo sit below a custom vector Flipper. The recovery screen originally had two competing primary buttons and a dead end. It now offers one primary, a secondary scan action and a path back to setup.
-* **Visual language.** A translucent blue dolphin and the hardware’s amber display carry the color. Frosted buttons and the dock use translucent surfaces and a subtle light reflection over the diffuse corner colors. The implementation does not capture the screen or blur live content. Grouped rows use 2 dp gaps with 6 dp inner corners and 24 dp outer corners. Android system navigation, the text scale and the platform keyboard remain native.
+* **Visual language.** A translucent blue dolphin and the hardware’s amber display carry the color. The buttons and dock use uniform translucent fills over a solid background. This keeps the frosted appearance without live blur or a screen capture. Grouped rows use 2 dp gaps with 6 dp inner corners and 24 dp outer corners. Android system navigation, the text scale and the platform keyboard remain native.
 * **Geometry and type.** Phone gutters start at 20 dp and narrow in split screen. Content stops growing at 640 dp. Controls have at least 48 dp targets. The title, body and status text use separate sizes and weights. Icon-only controls have spoken labels. State text communicates errors without relying on color.
 * **Conversation.** A distinct label marks turns started on the Flipper. The device header opens the controls. The extra shortcut disappears on compact layouts and when typing. Drafts survive rotation and clear on leaving the demo. Replacing the screen does not trigger an automatic action.
-* **Device.** The phone draws the same pixel data sent to the hardware. The body fits four rows, with a persistent navigation hint and a text description of the selected item. The Flipper display stays static between changes. Only the phone draws the moving background.
+* **Device.** The phone draws the same pixel data sent to the hardware. The body fits four rows, with a persistent navigation hint and a text description of the selected item. The phone background stays still. Page transitions and the selected tab move when you navigate.
 
 The review applied [Unslop](https://github.com/heydamir/unslop/tree/7b01aa91a3f0074dadc00d6d4b3d098ab12dcbfd) and [Code with Beto](https://github.com/code-with-beto/skills/tree/246e0c74d8e5752987cf84f3f54b7c92a40f2218) mobile UI, onboarding, app icon and local-first guidance, alongside [Apple’s HIG](https://developer.apple.com/design/human-interface-guidelines/). The dolphin combines a generated WebP image with a vector silhouette for themed icons. Compose draws the device and other glyphs.
 

@@ -1,13 +1,15 @@
 package dev.dorsal
 
+import android.content.ComponentName
 import android.content.res.Configuration
 import android.graphics.*
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.VectorDrawable
+import android.util.TypedValue
+import androidx.compose.ui.graphics.toArgb
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,6 +26,23 @@ import kotlin.math.*
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LauncherTest {
     private enum class Mask { Circle, Square, Squircle }
+
+    @Test fun startingWindowMatchesTheFirstPageInBothThemes() {
+        val app = RuntimeEnvironment.getApplication()
+        val info = app.packageManager.getActivityInfo(ComponentName(app, MainActivity::class.java), 0)
+        assertEquals(R.style.DorsalWindow, info.themeResource)
+        for (dark in listOf(false, true)) {
+            val context = app.createConfigurationContext(Configuration().apply {
+                uiMode = if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+            })
+            val theme = context.resources.newTheme().apply { applyStyle(info.themeResource, true) }
+            for (key in listOf(android.R.attr.windowBackground, android.R.attr.colorBackground)) {
+                val value = TypedValue()
+                assertTrue(theme.resolveAttribute(key, value, true))
+                assertEquals(dorsalColors(dark).background.toArgb(), value.data)
+            }
+        }
+    }
 
     private fun outline(mask: Mask, size: Int) = Path().apply {
         val r = size / 2f
@@ -53,7 +72,6 @@ class LauncherTest {
         assertEquals(R.drawable.launcher, id)
         val icon = requireNotNull(context.getDrawable(id)).mutate() as AdaptiveIconDrawable
         icon.setBounds(0, 0, size, size)
-        assertTrue(icon.background is GradientDrawable)
         assertTrue((icon.foreground as? InsetDrawable)?.drawable is BitmapDrawable)
         assertTrue((icon.monochrome as? InsetDrawable)?.drawable is VectorDrawable)
         assertEquals(requireNotNull(icon.foreground).bounds, requireNotNull(icon.monochrome).bounds)
@@ -110,11 +128,9 @@ class LauncherTest {
                     layer.setTint(if (night) 0xffc3e7ff.toInt() else 0xff134361.toInt())
                 } else {
                     requireNotNull(icon.background).draw(frame)
-                    if (image.hasAlpha()) {
-                        val pixels = IntArray(size * size)
-                        image.getPixels(pixels, 0, size, 0, 0, size, size)
-                        assertTrue("Transparent launcher background", pixels.all { Color.alpha(it) == 255 })
-                    }
+                    val pixels = IntArray(size * size)
+                    image.getPixels(pixels, 0, size, 0, 0, size, size)
+                    assertTrue("Launcher needs an opaque solid fill", pixels.all { it == 0xffe9f7ff.toInt() })
                 }
                 layer.draw(frame)
                 val subject = visiblePixels(layer)

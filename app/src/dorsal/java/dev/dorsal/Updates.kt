@@ -229,8 +229,8 @@ internal fun Updates(controller: UpdateController) {
         if (message.isNotEmpty() && (state !is UpdateStatus.Available || !state.evicted)) Text(message, color = detail)
         Group {
             Option(Glyph.Report, if (release == null) "GitHub releases" else "Release notes",
-                "thekozugroup/dorsal") {
-                val url = release?.pageUrl ?: "https://github.com/thekozugroup/dorsal/releases"
+                "thekozugroup/Dorsal") {
+                val url = release?.pageUrl ?: "https://github.com/thekozugroup/Dorsal/releases"
                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
                     .onFailure { message = "No browser could open the release page." }
             }

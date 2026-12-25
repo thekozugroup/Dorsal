@@ -36,12 +36,11 @@ internal val windowHeight @Composable get() = with(androidx.compose.ui.platform.
 }
 
 @Composable
-internal fun DorsalTheme(ambientTime: LongState, content: @Composable () -> Unit) {
+internal fun DorsalTheme(content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
     val scheme = remember(dark) { dorsalColors(dark) }
     MaterialTheme(colorScheme = scheme) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            CornerLight(scheme.background, dark, ambientTime)
+        Box(Modifier.fillMaxSize().background(scheme.background), contentAlignment = Alignment.TopCenter) {
             CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
                 ProvideTextStyle(MaterialTheme.typography.bodyLarge.copy(letterSpacing = 0.sp)) {
                     content()

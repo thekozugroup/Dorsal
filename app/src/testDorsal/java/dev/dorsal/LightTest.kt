@@ -1,7 +1,5 @@
 package dev.dorsal
 
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
@@ -11,43 +9,41 @@ import kotlin.math.max
 import kotlin.math.min
 
 class LightTest {
-    @Test fun batterySaverAndReducedMotionTakePriorityOverDecoration() {
-        for (scale in listOf(-1f, 0f, 0.5f, 1f, 1.5f, 10f, Float.NaN, Float.POSITIVE_INFINITY)) {
-            assertEquals(0f, motionSpeed(scale, savingPower = true), 0f)
+    @Test fun themeSurfacesAndForegroundsAreOpaqueInBothModes() {
+        for (dark in listOf(false, true)) {
+            val scheme = dorsalColors(dark)
+            val colors = with(scheme) { listOf(
+                background, onBackground, surface, onSurface, surfaceVariant, onSurfaceVariant,
+                primary, onPrimary, surfaceContainerHigh, secondaryContainer, tertiary,
+                tertiaryContainer, onTertiaryContainer, error
+            ) }
+            for (color in colors) assertEquals("dark=$dark $color", 1f, color.alpha, 0f)
+            assertEquals(dark, scheme.background.luminance() < scheme.onBackground.luminance())
         }
-        assertEquals(0f, motionSpeed(0f, false), 0f)
-        assertEquals(0f, motionSpeed(Float.NaN, false), 0f)
-        assertEquals(1f, motionSpeed(.5f, false), 0f)
-        assertEquals(1f, motionSpeed(1f, false), 0f)
-        assertEquals(.5f, motionSpeed(2f, false), 0f)
     }
 
-    @Test fun cornerLightsLoopContinuouslyAndHaveLimitedTravelOnAllWindowShapes() {
-        for (size in listOf(Size(320f, 600f), Size(412f, 915f), Size(740f, 300f), Size(720f, 720f),
-            Size(840f, 980f), Size(1640f, 1080f))) {
-            for (light in Light.entries) {
-                val radius = light.radius(size, 560f)
-                assertTrue(radius <= 560f)
-                val start = light.translation(0L, radius)
-                assertEquals(start, light.translation(light.periodMs, radius))
-                var previous = start
-                var travel = 0f
-                for (sample in 1..620) {
-                    val shift = light.translation(light.periodMs * sample / 620, radius)
-                    val signed = if (light == Light.AQUA) shift else -shift
-                    assertTrue(signed.x < 0 && signed.y < 0)
-                    val origin = signed + Offset(.23f * radius, .23f * radius)
-                    assertTrue(origin.getDistance() < .31f * radius)
-                    assertTrue((shift - previous).getDistance() < radius * .0015f)
-                    travel = max(travel, (shift - start).getDistance())
-                    previous = shift
+    @Test fun eachFrostToneKeepsItsTranslucentFillOverTheSolidBackground() {
+        for (dark in listOf(false, true)) {
+            val scheme = dorsalColors(dark)
+            for (tone in FrostTone.entries) {
+                val fill = tone.fill(scheme)
+                val expected = when (tone) {
+                    FrostTone.ACTION -> scheme.primary.copy(alpha = .87f)
+                    FrostTone.DOCK -> scheme.surface.copy(alpha = .68f)
+                    FrostTone.CONTROL -> scheme.surface.copy(alpha = .72f)
+                    FrostTone.QUIET -> scheme.surface.copy(alpha = .60f)
+                    FrostTone.DISABLED -> scheme.surfaceVariant.copy(alpha = .75f)
                 }
-                assertTrue(travel in (.15f * radius)..(.26f * radius))
+                assertEquals("dark=$dark $tone", expected, fill)
+                val rendered = fill.compositeOver(scheme.background)
+                assertEquals(1f, rendered.alpha, 0f)
+                assertNotEquals(scheme.background, rendered)
+                assertNotEquals(fill.copy(alpha = 1f), rendered)
             }
         }
     }
 
-    @Test fun textAndIndicatorsStayLegibleAcrossAllCornerAndGlassCombinations() {
+    @Test fun textAndIndicatorsStayLegibleOnSolidAndTranslucentSurfaces() {
         for (dark in listOf(false, true)) {
             val scheme = dorsalColors(dark)
             var count = 0
@@ -60,42 +56,34 @@ class LightTest {
                 count++
                 if (floor >= 4.5f) smallest = min(smallest, ratio)
             }
-            for (light in Light.entries) for (step in 0..10) {
-                val tint = light.tint(dark)
-                val backdrop = tint.copy(alpha = tint.alpha * (step / 10f)).compositeOver(scheme.background)
-                val field = scheme.surface.copy(alpha = .79f).compositeOver(backdrop)
-                val selected = scheme.tertiaryContainer.copy(alpha = .85f).compositeOver(backdrop)
-                for (surface in listOf(backdrop, field, selected)) {
-                    check("text", scheme.onBackground, surface)
-                    check("detail", scheme.onSurfaceVariant, surface)
-                    check("accent", scheme.tertiary, surface)
-                    check("error", scheme.error, surface)
-                }
-                check("answer", scheme.onBackground, scheme.secondaryContainer)
-                check("selected option", scheme.onTertiaryContainer, selected)
-                check("checkmark", scheme.tertiary, selected, 3f)
+            val backdrop = scheme.background
+            val field = scheme.surface.copy(alpha = .79f).compositeOver(backdrop)
+            val selected = scheme.tertiaryContainer.copy(alpha = .85f).compositeOver(backdrop)
+            val errorField = scheme.error.copy(alpha = .10f).compositeOver(field)
+            val dock = FrostTone.DOCK.fill(scheme).compositeOver(backdrop)
+            val surfaces = listOf(backdrop, field, selected, errorField, dock, scheme.surfaceContainerHigh)
+            for (surface in surfaces) {
+                check("text", scheme.onBackground, surface)
+                check("detail", scheme.onSurfaceVariant, surface)
+                check("accent", scheme.tertiary, surface)
+                check("error", scheme.error, surface)
                 for (tone in FrostTone.entries) {
-                    val fill = tone.fill(scheme)
-                    assertTrue(fill.alpha in .25f.. .94f)
-                    val color = if (tone == FrostTone.ACTION) scheme.onPrimary else scheme.onBackground
-                    val shine = tone.reflection(dark)
-                    val dock = FrostTone.DOCK.fill(scheme).compositeOver(backdrop)
-                    for (under in listOf(backdrop, field, dock, selected, scheme.surfaceContainerHigh)) {
-                        val body = fill.compositeOver(under)
-                        for (surface in listOf(body, shine.compositeOver(body))) {
-                            check("$tone text", color, surface)
-                            if (tone == FrostTone.ACTION) {
-                                check("selected tab", surface, under, 3f)
-                                check("pressed label", color, color.copy(.12f).compositeOver(surface))
-                            } else {
-                                check("$tone detail", scheme.onSurfaceVariant, surface)
-                                check("$tone accent", scheme.tertiary, surface)
-                                check("$tone error", scheme.error, surface)
-                            }
-                        }
+                    val body = tone.fill(scheme).compositeOver(surface)
+                    if (tone == FrostTone.ACTION) {
+                        check("action label", scheme.onPrimary, body)
+                        check("selected tab", body, surface, 3f)
+                        check("pressed label", scheme.onPrimary, scheme.onPrimary.copy(.12f).compositeOver(body))
+                    } else {
+                        check("$tone text", scheme.onBackground, body)
+                        check("$tone detail", scheme.onSurfaceVariant, body)
+                        check("$tone accent", scheme.tertiary, body)
+                        check("$tone error", scheme.error, body)
                     }
                 }
             }
+            check("answer", scheme.onBackground, scheme.secondaryContainer)
+            check("selected option", scheme.onTertiaryContainer, selected)
+            check("checkmark", scheme.tertiary, selected, 3f)
             println("DorsalContrast dark=$dark checks=$count minimumText=$smallest")
         }
     }

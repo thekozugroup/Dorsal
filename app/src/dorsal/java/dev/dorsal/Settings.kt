@@ -250,10 +250,12 @@ internal fun Settings(model: DorsalModel, home: () -> Unit, pair: () -> Unit, de
                     if (this.key != it) editedHere = true
                     keyTooLong = it.length > 1024
                     if (!keyTooLong && it.isNotBlank()) keyCleared = false
-                    // Backspacing or correcting a just-typed "s" must not erase "https" or "studio".
-                    // Only the raw key-field edit qualifies. Refocus, oversized pastes and URL edits still scrub.
-                    val fixingInitial = keyEditedSinceFocus && this.key.length == 1 && it.length <= 1
-                    val next = if (fixingInitial) copy(key = it) else replaceKey(if (keyTooLong) "" else it)
+                    // Backspacing "st" or replacing its last character while typing should leave
+                    // "studio" intact. Refocus, clearing a pasted key and URL changes still scrub.
+                    val last = this.key.lastIndex
+                    val correcting = keyEditedSinceFocus && last >= 0 &&
+                        it.length in last..this.key.length && it.regionMatches(0, this.key, 0, last)
+                    val next = if (correcting) copy(key = it) else replaceKey(if (keyTooLong) "" else it)
                     if (this.key != next.key) keyEditedSinceFocus = editingKey
                     next
                 } }, Modifier.fillMaxWidth().onFocusChanged {
