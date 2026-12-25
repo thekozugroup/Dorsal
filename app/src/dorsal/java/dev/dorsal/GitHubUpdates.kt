@@ -31,6 +31,9 @@ private const val LATEST = "https://api.github.com/repos/$REPO/releases/latest"
 private const val MAX_METADATA = 256L * 1024
 private const val MAX_APK = 128L * 1024 * 1024
 private val stable = Regex("""(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}""")
+private val commitId = Regex("[0-9a-f]{40}")
+private val sha256Hex = Regex("[0-9a-f]{64}")
+private val pinnedApk = Regex("<!-- dorsal-apk-v1 ([0-9a-f]{40}) ([1-9][0-9]{0,8}) ([0-9a-f]{64}) -->")
 
 internal class UpdateFailure(override val message: String) : Exception(message)
 
@@ -46,19 +49,23 @@ internal data class DorsalRelease(
     val tag: String,
     val size: Long,
     val sha256: String?,
-    private val repository: String = REPO
+    private val repository: String = REPO,
+    private val downloadCommit: String? = null
 ) {
     init {
         // GitHub may vary the spelling of these two segments. Reject Unicode case aliases.
         if (repository.any { it.code > 127 } || !repository.equals(REPO, ignoreCase = true)) invalid()
         if (!stable.matches(version) || tag.removePrefix("v") != version) invalid()
         if (size !in 1..MAX_APK) throw UpdateFailure("The APK is empty or larger than 128 MB.")
-        if (sha256 != null && !sha256.matches(Regex("[0-9a-f]{64}"))) invalid()
+        if (sha256 != null && !sha256Hex.matches(sha256)) invalid()
+        if (downloadCommit != null && (!commitId.matches(downloadCommit) || sha256 == null)) invalid()
     }
 
     val pageUrl get() = "$GITHUB$REPO/releases/tag/$tag"
     val fileName get() = "Dorsal-$version.apk"
-    val assetUrl get() = "$GITHUB$repository/releases/download/$tag/$fileName"
+    val isAttachment get() = downloadCommit == null
+    val assetUrl get() = if (isAttachment) "$GITHUB$repository/releases/download/$tag/$fileName"
+        else "https://raw.githubusercontent.com/$REPO/$downloadCommit/$fileName"
 }
 
 private fun newer(version: String, installed: String): Boolean {
@@ -71,6 +78,19 @@ private fun newer(version: String, installed: String): Boolean {
     return false
 }
 
+// A release without attachments can point to a signed APK in this same repository.
+// Derive the entire URL locally. Never follow an arbitrary link from Markdown.
+private fun pinnedDownload(json: JSONObject, version: String, tag: String): DorsalRelease? {
+    val notes = json.opt("body") as? String ?: return null
+    if (!notes.contains("<!-- dorsal-apk-")) return null
+    val marker = notes.lineSequence().singleOrNull { "<!-- dorsal-apk-" in it } ?: invalid()
+    val (commit, bytes, digest) = pinnedApk.matchEntire(marker)?.destructured ?: invalid()
+    val release = DorsalRelease(version, tag, bytes.toLong(), digest, downloadCommit = commit)
+    val link = notes.lineSequence().singleOrNull { "[Download Dorsal " in it }
+    if (link != "[Download Dorsal $version for Android](${release.assetUrl})") invalid()
+    return release
+}
+
 private fun parseRelease(json: JSONObject, installed: String): DorsalRelease? {
     if (json.opt("draft") == true || json.opt("prerelease") == true) return null
     if (json.opt("draft") != false || json.opt("prerelease") != false) invalid()
@@ -78,6 +98,7 @@ private fun parseRelease(json: JSONObject, installed: String): DorsalRelease? {
     val version = tag.removePrefix("v")
     if (!stable.matches(version) || !newer(version, installed)) return null
     val assets = json.optJSONArray("assets") ?: invalid()
+    if (assets.length() == 0) return pinnedDownload(json, version, tag)
     for (index in 0 until assets.length()) {
         val asset = assets.optJSONObject(index) ?: continue
         if (asset.opt("name") != "Dorsal-$version.apk") continue
@@ -176,9 +197,10 @@ internal class GitHubUpdates(client: OkHttpClient? = null) {
                     val digest = MessageDigest.getInstance("SHA-256")
                     fun save(response: Response) =
                         writeApk(response.checkedBody(metadata = false), release, partial, digest, progress)
-                    // GitHub normally sends one signed redirect. Never follow API or further redirects.
+                    // Only attached releases need a single signed redirect to GitHub storage.
                     val cdn = get(release.assetUrl) { response ->
-                        if (response.isRedirect) response.assetRedirect() else { save(response); null }
+                        if (release.isAttachment && response.isRedirect) response.assetRedirect()
+                        else { save(response); null }
                     }
                     if (cdn != null) get(cdn, ::save)
                     val sha256 = digest.finishHex()

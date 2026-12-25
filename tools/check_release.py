@@ -11,7 +11,8 @@ import sys
 MAX_APK = 128 * 1024 * 1024
 PART = r"(?:0|[1-9][0-9]{0,8})"
 STABLE = re.compile(rf"{PART}\.{PART}\.{PART}")
-RELEASES = "https://github.com/thekozugroup/Dorsal/releases"
+REPO = "thekozugroup/Dorsal"
+RELEASES = f"https://github.com/{REPO}/releases"
 
 
 def sdk(*args):
@@ -40,7 +41,9 @@ def inspect(path):
     return package[2], int(package[1]), signers
 
 
-def check(previous, candidate):
+def check(previous, candidate, download_commit=None):
+    if download_commit is not None and not re.fullmatch("[0-9a-f]{40}", download_commit):
+        raise ValueError("Supply the full 40-character lowercase Git commit ID containing the APK")
     old, old_code, old_signers = inspect(previous)
     version, code, signers = inspect(candidate)
     if candidate.name != f"Dorsal-{version}.apk":
@@ -55,18 +58,25 @@ def check(previous, candidate):
         for chunk in iter(lambda: apk.read(1024 * 1024), b""):
             digest.update(chunk)
     tag = f"v{version}"
-    return (f"Verified dev.dorsal {old} ({old_code}) → {version} ({code})\n"
-            f"Tag      {tag}\nURL      {RELEASES}/download/{tag}/{candidate.name}\n"
-            f"Size     {candidate.stat().st_size} bytes\nSHA-256  {digest.hexdigest()}")
+    url = (f"https://raw.githubusercontent.com/{REPO}/{download_commit}/{candidate.name}"
+           if download_commit else f"{RELEASES}/download/{tag}/{candidate.name}")
+    size = candidate.stat().st_size
+    report = (f"Verified dev.dorsal {old} ({old_code}) → {version} ({code})\n"
+              f"Tag      {tag}\nURL      {url}\nSize     {size} bytes\nSHA-256  {digest.hexdigest()}")
+    if download_commit:
+        report += (f"\n\n[Download Dorsal {version} for Android]({url})\n\n"
+                   f"<!-- dorsal-apk-v1 {download_commit} {size} {digest.hexdigest()} -->")
+    return report
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--previous", required=True, type=Path, help="Trusted earlier signed APK")
+    parser.add_argument("--download-commit", help="Full Git commit ID for a repository-hosted APK")
     parser.add_argument("candidate", type=Path, help="Signed Dorsal-X.Y.Z.apk")
     args = parser.parse_args(argv)
     try:
-        print(check(args.previous, args.candidate))
+        print(check(args.previous, args.candidate, args.download_commit))
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print(f"Release check failed. {error}", file=sys.stderr)
         return 1

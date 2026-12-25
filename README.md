@@ -2,7 +2,9 @@
 
 Use your Flipper Zero as the interface for an assistant that runs on your Android phone. Choose a task with the physical buttons and read the result on the Flipper’s display. You can also ask a question on your phone and pin a set of checks to the hardware menu.
 
-**[Download Dorsal 0.7.4 for Android](https://github.com/thekozugroup/Dorsal/releases/download/v0.7.4/Dorsal-0.7.4.apk)** · Android 8.0 or later · [Release notes and checksum](https://github.com/thekozugroup/Dorsal/releases/tag/v0.7.4)
+**[Download Dorsal 0.7.5 for Android](https://raw.githubusercontent.com/thekozugroup/Dorsal/1c41b9a1eb62c209e3b856ce78b8cc6e2c53ada8/Dorsal-0.7.5.apk)** · Android 8.0 or later · [Release notes and checksum](https://github.com/thekozugroup/Dorsal/releases/tag/v0.7.5)
+
+**Using 0.7.4 or earlier?** Open the APK above and choose **Update** in Android. Keep Dorsal installed to preserve your chats, settings and blueprints. This is a one-time manual upgrade.
 
 ![Dorsal chat, conversation history, Forge, Apps and Settings](docs/screens.png)
 
@@ -32,11 +34,11 @@ The frosted dock has five icons. Each has a spoken label and a selected state. T
 
 ## Updating Dorsal
 
-**Using 0.7.2 or earlier?** Download the signed 0.7.4 APK above and open it once over the existing app. Leave the old app installed to keep your chats, settings and blueprints. Early builds either lack the Updates page or expect a lowercase repository name. Starting with 0.7.3, Dorsal recognizes GitHub’s current capitalization.
+The signed 0.7.5 APK is linked in the release notes. Earlier versions cannot find this type of download. Starting with 0.7.5, Dorsal can get updates from a GitHub release attachment or a verified link to the APK in the same repository.
 
 Open **Settings → On this phone → Updates**. Choose **Check for updates** to ask [thekozugroup/Dorsal](https://github.com/thekozugroup/Dorsal) for its latest stable GitHub release. If a newer APK is available, review the notes and tap **Download**. You can cancel a check or download. Dorsal makes no scheduled update requests. Checking and downloading use GitHub directly and never use your model provider or its API key.
 
-Dorsal checks the file size, the SHA-256 digest when GitHub supplies it, and the app identity, version and signing certificates. If Android asks, allow installs from Dorsal, return and choose **Install**. Android opens its own confirmation screen. Dorsal never installs a release silently. You can turn the permission off again afterward. See [release requirements](docs/UPDATES.md) for the expected filenames and version format.
+Dorsal checks the file size, app identity, version and signing certificates. It verifies the SHA-256 checksum for every repository link and whenever GitHub supplies one for an attachment. If Android asks, allow installs from Dorsal, return and choose **Install**. Android opens its own confirmation screen. You can turn the permission off again afterward. See [release requirements](docs/UPDATES.md) for the accepted download formats.
 
 ## Tools
 

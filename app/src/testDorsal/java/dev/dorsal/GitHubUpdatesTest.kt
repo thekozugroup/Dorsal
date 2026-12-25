@@ -36,6 +36,10 @@ class GitHubUpdatesTest {
     private val cdn = "https://release-assets.githubusercontent.com/download?signature=test"
     private val hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" // SHA-256 of abc
     private val release = DorsalRelease("0.7.0", "v0.7.0", 3, hash)
+    private val commit = "abcdef0123".repeat(4)
+    private val raw = "https://raw.githubusercontent.com/thekozugroup/Dorsal/$commit/Dorsal-0.7.0.apk"
+    private val link = "[Download Dorsal 0.7.0 for Android]($raw)"
+    private val marker = "<!-- dorsal-apk-v1 $commit 3 $hash -->"
     private val replies = ArrayDeque<Response.Builder>()
     private val requests = mutableListOf<Request>()
     private lateinit var call: Call
@@ -66,6 +70,17 @@ class GitHubUpdatesTest {
     private fun latest(tag: String = "v0.7.0", apk: JSONObject = asset(tag)) =
         JSONObject().put("tag_name", tag).put("draft", false).put("prerelease", false)
             .put("assets", JSONArray().put(JSONObject().put("name", "notes.txt")).put(apk))
+
+    private fun pinned(body: String = "$link\n$marker", tag: String = "v0.7.0") =
+        latest(tag).put("assets", JSONArray()).put("body", body)
+
+    private suspend fun noOffer(json: JSONObject) {
+        val before = requests.size
+        reply(json.toString())
+        val offer = try { updates.check("0.6.1") } catch (_: UpdateFailure) { null }
+        assertNull(json.toString(), offer)
+        assertEquals(listOf(api), requests.drop(before).map { it.url.toString() })
+    }
 
     private suspend fun failure(block: suspend () -> Unit): String {
         try { block() } catch (error: UpdateFailure) { return error.message }
@@ -170,6 +185,145 @@ class GitHubUpdatesTest {
             reply(json.toString())
             assertNull(updates.check("0.6.1"))
         }
+    }
+
+    @Test fun pinnedReleaseUsesOnlyTheExactPublicCommitAndVerifiesTheDownload() = runBlocking {
+        for ((tag, newline) in listOf("v0.7.0" to "\n", "0.10.1" to "\r\n")) {
+            val version = tag.removePrefix("v")
+            val lines = listOf("Release notes", "", link.replace("0.7.0", version), "More details", marker, "")
+            reply(pinned(lines.joinToString(newline), tag).toString())
+            val offer = requireNotNull(updates.check("0.6.1"))
+            val url = raw.replace("0.7.0", version)
+            assertEquals(url, offer.assetUrl)
+            assertEquals("$releases/tag/$tag", offer.pageUrl)
+            assertEquals(version, offer.version)
+            assertEquals(3L, offer.size)
+            assertEquals(hash, offer.sha256)
+            reply("abc", chunked = true)
+            val apk = updates.download(offer, cache.root)
+            assertEquals(hash, apk.sha256)
+            assertEquals(File(folder, "Dorsal-$version.apk"), apk.file)
+            assertEquals("abc", apk.file.readText())
+            val request = requests.last()
+            assertEquals("GET", request.method)
+            assertNull(request.body)
+            assertNull(request.header("Authorization"))
+            assertNull(request.header("Cookie"))
+            assertEquals(listOf(api, url), requests.takeLast(2).map { it.url.toString() })
+        }
+        assertEquals(4, requests.size)
+    }
+
+    @Test fun pinnedOfferRequiresANewerStableRelease() = runBlocking {
+        for (installed in listOf("0.7.0", "v0.7.0", "0.10.0", "1.0.0")) {
+            reply(pinned().toString())
+            assertNull(updates.check(installed))
+        }
+        for (flag in listOf("draft", "prerelease")) {
+            reply(pinned().put(flag, true).toString())
+            assertNull(updates.check("0.6.1"))
+        }
+        for (tag in listOf("v0.7.0-rc.1", "v0.07.0", "V0.7.0", "v0.7.1"))
+            noOffer(pinned(tag = tag))
+        assertTrue(requests.all { it.url.toString() == api })
+    }
+
+    @Test fun attachedApkAlwaysWinsEvenWithConflictingOrCorruptReleaseNotes() = runBlocking {
+        for (notes in listOf("$link\n$marker", "$link\n$marker\n$marker", "$link\n<!-- dorsal-apk-v1 broken -->")) {
+            val attached = asset().apply { remove("digest") }
+            reply(latest(apk = attached).put("body", notes).toString())
+            val offer = requireNotNull(updates.check("0.6.1"))
+            assertEquals(release.assetUrl, offer.assetUrl)
+            assertNull(offer.sha256)
+            reply("xyz")
+            assertEquals("xyz", updates.download(offer, cache.root).file.readText())
+            assertEquals(listOf(api, release.assetUrl), requests.takeLast(2).map { it.url.toString() })
+        }
+    }
+
+    @Test fun onlyAnExplicitlyEmptyAssetsArrayAllowsThePinnedRoute() = runBlocking {
+        for (item in listOf(JSONObject().put("name", "notes.txt"), JSONObject.NULL, asset("v0.7.1"),
+            asset().put("state", "starter"), asset().put("size", 0), asset().put("digest", "sha256:bad"),
+            asset().put("browser_download_url", raw))) {
+            noOffer(pinned().put("assets", JSONArray().put(item)))
+        }
+        noOffer(pinned().apply { remove("assets") })
+        noOffer(pinned().put("assets", JSONObject.NULL))
+        noOffer(pinned().put("assets", "[]"))
+    }
+
+    @Test fun pinnedSizeUsesCanonicalPositiveAsciiDecimalWithinTheApkLimit() = runBlocking {
+        fun sized(value: String) = pinned("$link\n" + marker.replace(" 3 ", " $value "))
+        for (size in listOf("1", "134217728")) {
+            reply(sized(size).toString())
+            assertEquals(size.toLong(), requireNotNull(updates.check("0.6.1")).size)
+        }
+        for (size in listOf("", "0", "00", "03", "+3", "-1", "3.0", "3e0", "３", "3 ", " 3",
+            "134217729", "9223372036854775808", "9".repeat(65))) noOffer(sized(size))
+    }
+
+    @Test fun pinnedMarkerRequiresExactSyntaxAndLowercaseHex() = runBlocking {
+        for (revision in listOf("main", commit.dropLast(1), commit + "0", commit.uppercase(),
+            "g" + commit.drop(1), "０" + commit.drop(1))) {
+            noOffer(pinned("$link\n$marker".replace(commit, revision)))
+        }
+        for (digest in listOf("", hash.dropLast(1), hash + "0", hash.uppercase(), "x" + hash.drop(1),
+            "sha256:$hash")) noOffer(pinned("$link\n" + marker.replace(hash, digest)))
+        for (line in listOf(" $marker", "$marker ", "prefix $marker", "$marker suffix",
+            marker.replace("v1", "v2"), marker.replace("v1 ", "v1\t"), marker.replace("<!-- ", "<!--"),
+            marker.replace(" -->", "-->"), marker.replace("dorsal", "Dorsal"))) noOffer(pinned("$link\n$line"))
+    }
+
+    @Test fun pinnedLinkMustMatchTheLiteralOwnerCommitVersionAndFile() = runBlocking {
+        val badUrls = listOf(raw.replace("https:", "http:"), raw.replace("raw.", "name@raw."),
+            raw.replace(".com/", ".com.evil.test/"), raw.replace(".com/", ".com:443/"),
+            raw.replace("thekozugroup", "other"), raw.replace("thekozugroup", "TheKozuGroup"),
+            raw.replace("/Dorsal/", "/dorsal/"), raw.replace("/Dorsal/", "/%44orsal/"),
+            raw.replace("/Dorsal/", "/other/../Dorsal/"), raw.replace(commit, "0".repeat(40)),
+            raw.replace(commit, "main"), raw.replace("Dorsal-", "dorsal-"), raw.replace("0.7.0", "0.7.1"),
+            raw.replace(".apk", ".APK"), raw + "?download=1", raw + "#fragment", raw + "/")
+        for (url in badUrls) noOffer(pinned(link.replace(raw, url) + "\n$marker"))
+        for (line in listOf(" $link", "$link ", "Get $link", "$link here", raw,
+            link.replace("Android]", "Android phone]"), link.replace("0.7.0 for", "0.7.1 for"))) {
+            noOffer(pinned("$line\n$marker"))
+        }
+    }
+
+    @Test fun missingOrAmbiguousPinnedRecordsNeverProduceAnOffer() = runBlocking {
+        for (body in listOf("", marker, link, "$link $marker", "$link\n$marker\n$marker",
+            "$link\n$link\n$marker", "$link\n$marker\n" + marker.replace(" 3 ", " 4 "),
+            "$link\n$marker\n<!-- dorsal-apk-v1 malformed -->",
+            "$link\n$marker\n" + link.replace(commit, "0".repeat(40)))) noOffer(pinned(body))
+        noOffer(pinned().apply { remove("body") })
+        noOffer(pinned().put("body", JSONObject.NULL))
+        noOffer(pinned().put("body", JSONArray().put(link).put(marker)))
+    }
+
+    @Test fun pinnedDownloadRejectsEvenTheNormalGitHubAssetRedirect() = runBlocking {
+        reply(pinned().toString())
+        val offer = requireNotNull(updates.check("0.6.1"))
+        for (location in listOf(cdn, raw, release.assetUrl, "https://objects.githubusercontent.com/asset")) {
+            redirect(location)
+            failure { updates.download(offer, cache.root) }
+        }
+        assertEquals(listOf(api, raw, raw, raw, raw), requests.map { it.url.toString() })
+        assertTrue(folder.listFiles()!!.isEmpty())
+    }
+
+    @Test fun pinnedDownloadPreservesTheVerifiedFileOnDigestOrLengthMismatch() = runBlocking {
+        reply(pinned().toString())
+        val offer = requireNotNull(updates.check("0.6.1"))
+        reply("abc")
+        val saved = updates.download(offer, cache.root).file
+        for (bad in listOf("abd", "ab", "abcd")) {
+            reply(bad, chunked = true)
+            val progress = mutableListOf<Int>()
+            failure { updates.download(offer, cache.root) { progress += it } }
+            assertFalse(100 in progress)
+            assertEquals(saved, folder.listFiles()!!.single())
+            assertEquals("abc", saved.readText())
+        }
+        assertEquals(listOf(api, raw, raw, raw, raw), requests.map { it.url.toString() })
     }
 
     @Test fun rejectsNonCanonicalUrlsMalformedDigestsAndInvalidSizes() = runBlocking {

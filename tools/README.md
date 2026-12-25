@@ -7,11 +7,13 @@ These helpers use Python 3.8+ and its standard library. Run the commands in the 
 Put Android SDK Build Tools 35 or newer on `PATH`. Choose a previous signed APK you already trust and the candidate for the [release](../docs/UPDATES.md).
 
 ```sh
-python3 -B tools/check_release.py --previous /path/to/Dorsal-0.7.3.apk /path/to/Dorsal-0.7.4.apk
+python3 -B tools/check_release.py --previous /path/to/Dorsal-0.7.4.apk /path/to/Dorsal-0.7.5.apk
 python3 -B tools/test_check_release.py
 ```
 
 The check uses `apksigner`, `zipalign` and `aapt` locally. It checks signature validity, matching signer sets, alignment, the non-debuggable `dev.dorsal` package, the 128 MiB limit, stable versions, increasing version name and code, and the candidate filename. It prints the expected tag, GitHub asset URL, size and SHA-256. It never signs, uploads or contacts GitHub. Verify the upgrade on Android separately.
+
+For a repository-hosted APK, add `--download-commit` followed by the full commit ID from the checkout that contains the APK. The tool prints the exact link and metadata comment for the GitHub release notes. Check that the public download matches your signed file before you publish. See [release instructions](../docs/UPDATES.md).
 
 ## Scripted test pass rates
 

@@ -51,6 +51,21 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("9 bytes", report)
         self.assertIn(hashlib.sha256(b"candidate").hexdigest(), report)
 
+    def test_download_commit_generates_both_lines_for_release_notes(self):
+        commit = "12ab" * 10
+        digest = hashlib.sha256(b"candidate").hexdigest()
+        report = release.check(self.old, self.new, commit)
+        url = f"https://raw.githubusercontent.com/thekozugroup/Dorsal/{commit}/{self.new.name}"
+        self.assertIn(f"URL      {url}\n", report)
+        self.assertTrue(report.endswith(f"[Download Dorsal 0.10.0 for Android]({url})\n\n"
+                                        f"<!-- dorsal-apk-v1 {commit} 9 {digest} -->"))
+
+    def test_download_requires_a_full_canonical_git_revision(self):
+        for revision in ("", "downloads", "a" * 39, "b" * 41, "AB" * 20, "x" * 40, "e" * 40 + "/"):
+            with self.subTest(revision=revision), self.assertRaisesRegex(ValueError, "Git commit"):
+                release.check(self.old, self.new, revision)
+        self.run_sdk.assert_not_called()
+
     def test_wrong_filename(self):
         self.metadata[self.new] = package("0.10.1", 9)
         with self.assertRaisesRegex(ValueError, "filename"):
