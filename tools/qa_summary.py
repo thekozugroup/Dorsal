@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 APP = Path(__file__).resolve().parents[1] / "app"
 GROUPS = {
     "Design": "GroupLayout Launcher Light LightRender QrPreview wire.Display",
-    "UX": "AccessibleControls ForgeJourney ModelPicker PastChatsUi ProviderJourney Ui Updates",
+    "UX": "AccessibleControls AssistantDraftUi ForgeJourney ModelPicker PastChatsUi ProviderJourney Ui Updates",
     "Capability": ("ApkInstall CardFiles Catalog ForgeDraft ForgeStudio GitHubUpdates Health History PocketForge "
                    "Preferences Report TvRemotes agent.Endpoint agent.ForgeProvider "
                    "agent.ModelDiscovery agent.PhoneAgent agent.RemotePlanner"),

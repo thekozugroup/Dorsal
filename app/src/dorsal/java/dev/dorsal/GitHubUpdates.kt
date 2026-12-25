@@ -33,6 +33,11 @@ private val stable = Regex("""(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}""")
 
 internal class UpdateFailure(override val message: String) : Exception(message)
 
+/** The local fingerprint is also available for releases with no published digest. */
+internal data class DownloadedApk(val file: File, val sha256: String)
+
+internal fun MessageDigest.finishHex() = digest().joinToString("") { "%02x".format(it) }
+
 private fun invalid(): Nothing = throw UpdateFailure("GitHub returned invalid release details. Try again later.")
 
 internal data class DorsalRelease(val version: String, val tag: String, val size: Long, val sha256: String?) {
@@ -100,10 +105,10 @@ private fun Response.assetRedirect(): String {
     return target.toString()
 }
 
-private fun CoroutineScope.writeApk(body: ResponseBody, release: DorsalRelease, partial: File, progress: (Int) -> Unit) {
+private fun CoroutineScope.writeApk(body: ResponseBody, release: DorsalRelease, partial: File,
+                                    digest: MessageDigest, progress: (Int) -> Unit) {
     val mismatch = "The APK size didn’t match the release. Download it again."
     if (body.contentLength() != -1L && body.contentLength() != release.size) throw UpdateFailure(mismatch)
-    val digest = release.sha256?.let { MessageDigest.getInstance("SHA-256") }
     val input = body.byteStream()
     val buffer = ByteArray(32 * 1024)
     var total = 0L
@@ -117,7 +122,7 @@ private fun CoroutineScope.writeApk(body: ResponseBody, release: DorsalRelease, 
             total += count
             if (total > release.size) throw UpdateFailure(mismatch)
             output.write(buffer, 0, count)
-            digest?.update(buffer, 0, count)
+            digest.update(buffer, 0, count)
             val next = (total * 100 / release.size).toInt()
             // Bound UI updates even when a fast server delivers thousands of short reads.
             // Keep 100 for the verified file after the atomic move below.
@@ -128,8 +133,6 @@ private fun CoroutineScope.writeApk(body: ResponseBody, release: DorsalRelease, 
         }
     }
     if (total != release.size) throw UpdateFailure(mismatch)
-    if (digest != null && digest.digest().joinToString("") { "%02x".format(it) } != release.sha256)
-        throw UpdateFailure("The APK failed its integrity check. Download it again.")
 }
 
 internal class GitHubUpdates(client: OkHttpClient? = null) {
@@ -147,7 +150,7 @@ internal class GitHubUpdates(client: OkHttpClient? = null) {
         parseRelease(JSONObject(body.source().readUtf8()), currentVersion)
     }
 
-    suspend fun download(release: DorsalRelease, cacheDir: File, progress: (Int) -> Unit = {}): File =
+    suspend fun download(release: DorsalRelease, cacheDir: File, progress: (Int) -> Unit = {}): DownloadedApk =
         withContext(Dispatchers.IO) {
             val directory = File(cacheDir, "updates")
             val target = File(directory, release.fileName)
@@ -158,17 +161,21 @@ internal class GitHubUpdates(client: OkHttpClient? = null) {
                 val partial = File.createTempFile("dorsal-", ".part", directory)
                 try {
                     progress(0)
+                    val digest = MessageDigest.getInstance("SHA-256")
                     fun save(response: Response) =
-                        writeApk(response.checkedBody(metadata = false), release, partial, progress)
+                        writeApk(response.checkedBody(metadata = false), release, partial, digest, progress)
                     // GitHub normally sends one signed redirect. Never follow API or further redirects.
                     val cdn = get(release.assetUrl) { response ->
                         if (response.isRedirect) response.assetRedirect() else { save(response); null }
                     }
                     if (cdn != null) get(cdn, ::save)
+                    val sha256 = digest.finishHex()
+                    if (release.sha256 != null && sha256 != release.sha256)
+                        throw UpdateFailure("The APK failed its integrity check. Download it again.")
                     ensureActive()
                     Files.move(partial.toPath(), target.toPath(), ATOMIC_MOVE)
                     progress(100)
-                    target
+                    DownloadedApk(target, sha256)
                 } finally {
                     partial.delete()
                 }

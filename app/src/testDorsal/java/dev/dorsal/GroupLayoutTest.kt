@@ -21,7 +21,7 @@ import java.io.File
 class GroupLayoutTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
-    private fun capture(name: String) {
+    private fun capture(name: String): Bitmap {
         ui.waitForIdle()
         val bitmap = ui.runOnIdle {
             val root = ui.activity.window.decorView
@@ -31,6 +31,27 @@ class GroupLayoutTest {
             it.parentFile?.mkdirs()
             it.outputStream().use { out -> assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) }
         }
+        return bitmap
+    }
+
+    @Test @Config(sdk = [26, 35], qualifiers = "w360dp-h720dp-mdpi")
+    fun exteriorCornersRevealTheBackdropAndInnerCornersRemainSmall() {
+        ui.onNodeWithContentDescription("Settings").performClick()
+        val bounds = ui.onNodeWithText("Pair a Flipper").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val bitmap = capture("group-corners-${android.os.Build.VERSION.SDK_INT}")
+        val left = bounds.left.toInt()
+        val top = bounds.top.toInt()
+        val bottom = bounds.bottom.toInt()
+        fun pixel(x: Int, y: Int) = bitmap.getPixel(left + x, y)
+        fun distance(a: Int, b: Int) = listOf(0, 8, 16).sumOf { shift ->
+            kotlin.math.abs(((a shr shift) and 255) - ((b shr shift) and 255))
+        }
+        // At mdpi the point four pixels from both edges is inside a 6 dp arc
+        // and outside a 24 dp arc. Compare with nearby background and fill.
+        val outer = pixel(4, top + 4)
+        val inner = pixel(4, bottom - 5)
+        assertTrue(distance(outer, pixel(-2, top + 4)) < distance(outer, pixel(28, top + 4)))
+        assertTrue(distance(inner, pixel(-2, bottom - 5)) > distance(inner, pixel(28, bottom - 5)))
     }
 
     @Test @Config(qualifiers = "w320dp-h640dp-night-xhdpi")

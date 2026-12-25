@@ -70,6 +70,16 @@ class UpdatesTest {
         ui.waitForIdle()
     }
 
+    private fun awaitIntent(): Intent {
+        var intent: Intent? = null
+        ui.waitUntil(5_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            intent = shadowOf(ui.activity).nextStartedActivity
+            intent != null
+        }
+        return requireNotNull(intent)
+    }
+
     @Test fun openUpdatesFromSettingsAndReturnWithoutARequest() {
         val model = ViewModelProvider(ui.activity)[DorsalModel::class.java]
         val time = mutableLongStateOf(0L)
@@ -131,8 +141,9 @@ class UpdatesTest {
         assertEquals(2, requests.get())
     }
 
-    private fun readyForInstall(offer: String = metadata, later: () -> String = { "abc" }): UpdateController {
-        shadowOf(ui.activity.packageManager).setCanRequestPackageInstalls(false)
+    private fun readyForInstall(offer: String = metadata, canInstall: Boolean = false,
+                                later: () -> String = { "abc" }): UpdateController {
+        shadowOf(ui.activity.packageManager).setCanRequestPackageInstalls(canInstall)
         val controller = start { 200 to when (it) {
             1 -> offer
             2 -> "abc"
@@ -158,6 +169,50 @@ class UpdatesTest {
         await(controller) { it is UpdateStatus.Available && it.evicted }
         ui.onNodeWithText("Download ·", substring = true).assertIsDisplayed()
         assertEquals(4, requests.get())
+    }
+
+    @Test fun matchingReleaseMetadataDoesNotExcuseModifiedCachedBytes() {
+        val controller = readyForInstall(digested) { digested }
+        (controller.status as UpdateStatus.Ready).apk.writeText("abd")
+        ui.onNodeWithText("Check again").performClick()
+        await(controller) { it is UpdateStatus.Available && it.evicted }
+        ui.onNodeWithText("Download ·", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("Open Android settings").assertDoesNotExist()
+        assertEquals(3, requests.get())
+    }
+
+    @Test fun permissionReturnRejectsAChangedApkWithoutAPublishedDigest() {
+        val controller = readyForInstall()
+        val ready = controller.status as UpdateStatus.Ready
+        assertNull(ready.release.sha256)
+        assertEquals(hash, ready.download.sha256)
+        ui.onNodeWithText("Open Android settings").performClick()
+        assertEquals(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, awaitIntent().action)
+        ui.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        ready.apk.writeText("abd")
+        shadowOf(ui.activity.packageManager).setCanRequestPackageInstalls(true)
+        ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        await(controller) { it is UpdateStatus.Available && it.evicted }
+        ui.onNodeWithText("Install 1.2.3").assertDoesNotExist()
+        ui.onNodeWithText("Download ·", substring = true).assertIsDisplayed()
+        assertEquals(2, requests.get())
+        assertNull(shadowOf(ui.activity).nextStartedActivity)
+    }
+
+    @Test fun installTapRechecksBytesEvenAfterThePackageWasValidated() {
+        val controller = readyForInstall(canInstall = true)
+        val original = controller.status as UpdateStatus.Ready
+        ui.onNodeWithText("Install 1.2.3").assertIsEnabled()
+        original.apk.writeText("abd")
+        ui.onNodeWithText("Install 1.2.3").performClick()
+        await(controller) { it is UpdateStatus.Available && it.evicted }
+        ui.onNodeWithText("The download is missing or has changed.", substring = true).assertIsDisplayed()
+        assertNull(shadowOf(ui.activity).nextStartedActivity)
+        assertEquals(2, requests.get())
+        ui.onNodeWithText("Download ·", substring = true).performClick()
+        await(controller) { it is UpdateStatus.Ready }
+        assertEquals("abc", original.apk.readText())
+        assertEquals(3, requests.get())
     }
 
     @Test fun cancellingARefreshReturnsToTheVerifiedApkWithoutInstalling() {
@@ -210,7 +265,7 @@ class UpdatesTest {
         FileProvider().attachInfo(app, requireNotNull(info))
         readyForInstall()
         ui.onNodeWithText("Open Android settings").performClick()
-        val settings = shadowOf(ui.activity).nextStartedActivity
+        val settings = awaitIntent()
         assertEquals(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, settings.action)
         assertEquals("package:dev.dorsal", settings.dataString)
         ui.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
@@ -219,12 +274,13 @@ class UpdatesTest {
         ui.onNodeWithText("Install 1.2.3").assertIsDisplayed()
         assertNull(shadowOf(ui.activity).nextStartedActivity)
         ui.onNodeWithText("Install 1.2.3").performClick()
+        val install = awaitIntent()
         ui.onNodeWithText("Couldn’t open Android’s installer.", substring = true).assertDoesNotExist()
-        val install = requireNotNull(shadowOf(ui.activity).nextStartedActivity) { "Installer intent missing" }
         assertEquals(Intent.ACTION_VIEW, install.action)
         assertEquals("dev.dorsal.updates", install.data!!.authority)
         assertEquals("application/vnd.android.package-archive", install.type)
         assertTrue(install.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        assertEquals(2, requests.get())
     }
 
     @Test fun missingFileAfterBackgroundingAllowsAnotherDownload() {
@@ -234,7 +290,7 @@ class UpdatesTest {
         assertTrue(cached.delete())
         ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         await(controller) { it is UpdateStatus.Available && it.evicted }
-        ui.onNodeWithText("The download is missing.", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("The download is missing or has changed.", substring = true).assertIsDisplayed()
         ui.onNodeWithText("Download ·", substring = true).performClick()
         await(controller) { it is UpdateStatus.Ready }
         assertTrue(cached.isFile)

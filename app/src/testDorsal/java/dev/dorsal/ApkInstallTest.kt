@@ -99,6 +99,21 @@ class ApkInstallTest {
         assertNull(shadowOf(app).nextStartedActivity)
     }
 
+    @Test @Config(sdk = [26, 35])
+    fun repeatVerificationRejectsIdenticalLinkedBytesAndSameSizeChanges() = runBlocking {
+        apk.writeText("abc")
+        val download = DownloadedApk(apk, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        assertTrue(cachedApkMatches(app, download, 3))
+        assertFalse(cachedApkMatches(app, download, 4))
+        val link = File(folder, "alias.apk")
+        Files.createSymbolicLink(link.toPath(), apk.toPath())
+        assertFalse(cachedApkMatches(app, download.copy(file = link), 3))
+        apk.writeText("abd")
+        assertFalse(cachedApkMatches(app, download, 3))
+        assertTrue(apk.delete())
+        assertFalse(cachedApkMatches(app, download, 3))
+    }
+
     @Test fun rejectsLinkedUpdateDirectories() {
         val cache = Files.createTempDirectory(app.cacheDir.toPath(), "test-cache").toFile()
         val context = object : ContextWrapper(app) {

@@ -8,7 +8,9 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Base64
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.file.Files
@@ -30,6 +32,35 @@ private fun checkUpdateFile(context: Context, apk: File) {
         "The update file is missing or invalid. Download it again."
     }
 }
+
+/** Recheck against the bytes that passed package and signing validation, even without a GitHub digest. */
+internal suspend fun cachedApkMatches(context: Context, download: DownloadedApk, size: Long): Boolean =
+    withContext(Dispatchers.IO) {
+        try {
+            val apk = download.file
+            checkUpdateFile(context, apk)
+            if (apk.length() != size) return@withContext false
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(32 * 1024)
+            var remaining = size
+            Files.newInputStream(apk.toPath(), NOFOLLOW_LINKS).use { input ->
+                while (true) {
+                    ensureActive()
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    remaining -= count
+                    if (remaining < 0) return@withContext false
+                    digest.update(buffer, 0, count)
+                }
+            }
+            remaining == 0L && digest.finishHex() == download.sha256
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // A cache entry can disappear between the path check and the last read.
+            false
+        }
+    }
 
 @Suppress("DEPRECATION")
 private fun PackageInfo.releaseCode(): Long =

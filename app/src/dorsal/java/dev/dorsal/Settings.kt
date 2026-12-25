@@ -29,6 +29,23 @@ private const val KEY_IN_ADDRESS = "Remove the API key from the address."
 private const val KEY_IN_MODEL = "Remove the API key from the model ID."
 private const val MODEL_LENGTH = "Use a model ID of 160 characters or fewer."
 
+// The form survives a tab change. Only the saved provider handles questions until Save succeeds.
+// Use fixed display names here, never a model ID, credential or URL from either profile.
+internal val DorsalModel.assistantNotice: String?
+    get() {
+        val draft = settingsDraft ?: return null
+        val saved = settings
+        if (draft == saved) return null
+        val destination = when {
+            demo -> "Demo runs on device"
+            saved.provider == Provider.OFFLINE -> "Still on device"
+            saved.provider == Provider.CUSTOM -> if (saved.endpoint.startsWith("http://"))
+                "Using saved local server" else "Using saved custom server"
+            else -> "Still using ${saved.provider.title}"
+        }
+        return "$destination · Unsaved settings"
+    }
+
 @Composable
 private fun Section(title: String) {
     Text(title, Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold, fontSize = 19.sp)
@@ -43,6 +60,7 @@ internal fun Settings(model: DorsalModel, home: () -> Unit, pair: () -> Unit, de
     var forget by remember { mutableStateOf(false) }
     val current = model.settings
     val form = model.settingsDraft ?: current
+    val notice = model.assistantNotice
     val (provider, name, key, address) = form
     // Keep only error flags across page changes. Never retain an oversized paste or save a truncated key.
     var addressError by rememberSaveable(provider) { mutableStateOf<String?>(null) }
@@ -54,8 +72,13 @@ internal fun Settings(model: DorsalModel, home: () -> Unit, pair: () -> Unit, de
     var editingKey by remember(provider) { mutableStateOf(false) }
     var keyEditedSinceFocus by remember(provider, active) { mutableStateOf(false) }
     var editedHere by remember(provider, active) { mutableStateOf(false) }
+    // Stale IME and tap callbacks can run before the next composition, even when
+    // saving finishes immediately. Keep ordinary consecutive keystrokes together.
+    var session by remember { mutableIntStateOf(0) }
+    val renderedSession = session
+    fun canEdit() = active && !model.saving && renderedSession == session
     fun edit(change: AgentSettings.() -> AgentSettings) {
-        if (!model.saving) model.settingsDraft = (model.settingsDraft ?: model.settings).change()
+        if (canEdit()) model.settingsDraft = (model.settingsDraft ?: model.settings).change()
     }
     // The user may have put the key in a plain field before typing it in the password field.
     // Scrub those copies before dropping the only in-memory reference used to detect them.
@@ -113,14 +136,37 @@ internal fun Settings(model: DorsalModel, home: () -> Unit, pair: () -> Unit, de
                 Option(Glyph.Retry, "Clear pairing", "Forget a device in Android settings") { forget = true }
             }
         }
-        Section("Assistant")
+        Row(Modifier.fillMaxWidth().animateContentSize(tween(180)), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Section("Assistant")
+                if (notice != null) Text(notice, Modifier.padding(top = 4.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+                    fontSize = 14.sp, lineHeight = 19.sp, color = accent)
+            }
+            if (notice != null) {
+                Spacer(Modifier.width(8.dp))
+                FrostButton({
+                    if (!canEdit() || model.settingsDraft != form) return@FrostButton
+                    session++
+                    focus.clearFocus()
+                    editedHere = false
+                    addressError = null
+                    modelError = null
+                    keyCleared = false
+                    keyTooLong = false
+                    model.settingsDraft = null
+                }, enabled = !model.saving) { Text("Discard") }
+            }
+        }
         Group(Modifier.selectableGroup()) {
             Provider.entries.forEach { item ->
                 val selected = item == provider
                 Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).groupItem(selected = selected)
                     .selectable(selected = selected, enabled = !model.saving, role = Role.RadioButton) {
-                        if (!selected && !model.saving)
+                        if (!selected && canEdit()) {
+                            session++
                             model.settingsDraft = if (item == current.provider) null else AgentSettings(item)
+                        }
                     }
                     .padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(item.title, Modifier.weight(1f),
@@ -135,11 +181,15 @@ internal fun Settings(model: DorsalModel, home: () -> Unit, pair: () -> Unit, de
         Column(Modifier.fillMaxWidth().animateContentSize(tween(180)),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(when (provider) {
-                Provider.OFFLINE -> "Common questions and commands run on this phone. No API key needed."
+                Provider.OFFLINE -> if (current.provider != Provider.OFFLINE)
+                    "Save to run the assistant on this phone."
+                    else "Common questions and commands run on this phone. No API key needed."
                 Provider.OPENAI -> "Uses the OpenAI API. A ChatGPT subscription does not cover API usage."
                 Provider.CUSTOM -> "Use HTTPS or a server on this phone at http://localhost. Choose a model that supports tools." +
                     if (model.demo) " Leave demo to look up models." else " Tap Next or Done to load models using your key if provided."
-                else -> "Typed questions go to ${provider.title}. Provider charges may apply."
+                else -> if (provider == current.provider)
+                    "Typed questions go to ${provider.title}. Provider charges may apply."
+                    else "Save to send questions to ${provider.title}. Provider charges may apply."
             }, color = detail)
             if (!local) {
                 val shape = RoundedCornerShape(20.dp)
@@ -200,7 +250,10 @@ internal fun Settings(model: DorsalModel, home: () -> Unit, pair: () -> Unit, de
                     if (this.key != it) editedHere = true
                     keyTooLong = it.length > 1024
                     if (!keyTooLong && it.isNotBlank()) keyCleared = false
-                    val next = replaceKey(if (keyTooLong) "" else it)
+                    // Backspacing or correcting a just-typed "s" must not erase "https" or "studio".
+                    // Only the raw key-field edit qualifies. Refocus, oversized pastes and URL edits still scrub.
+                    val fixingInitial = keyEditedSinceFocus && this.key.length == 1 && it.length <= 1
+                    val next = if (fixingInitial) copy(key = it) else replaceKey(if (keyTooLong) "" else it)
                     if (this.key != next.key) keyEditedSinceFocus = editingKey
                     next
                 } }, Modifier.fillMaxWidth().onFocusChanged {
@@ -232,16 +285,17 @@ internal fun Settings(model: DorsalModel, home: () -> Unit, pair: () -> Unit, de
                 }
                 Text("The provider receives your current chat or Forge request and tool definitions. Saved chats, blueprints and readings stay local. Saving replaces the previous provider key.",
                     fontSize = 14.sp, lineHeight = 20.sp, color = detail)
-            } else if (current.provider != Provider.OFFLINE) Text("Saving removes your ${current.provider.title} key.", color = detail)
+            } else if (current.key.isNotBlank()) Text("Saving removes your ${current.provider.title} key.", color = detail)
         }
-        if (model.demo) Text("Demo questions always run on device.", color = detail)
+        if (model.demo && notice == null) Text("Demo questions always run on device.", color = detail)
         if (model.settingsError.isNotEmpty()) Text(model.settingsError, color = MaterialTheme.colorScheme.error)
         val generating = model.forge.generating
         if (generating) Text("Finish or stop the request in Forge before saving.", color = detail)
         Primary(if (model.saving) "Please wait…" else "Save settings",
             enabled = valid && !model.saving && model.pending == null && !generating) {
-            if (model.forge.generating || model.pending != null || (model.settingsDraft ?: model.settings) != form ||
+            if (!canEdit() || model.forge.generating || model.pending != null || (model.settingsDraft ?: model.settings) != form ||
                 (!local && (addressError != null || modelError != null || keyTooLong))) return@Primary
+            session++
             model.save(if (local) AgentSettings() else AgentSettings(provider, modelId, secret,
                 if (custom) url.orEmpty() else ""), home)
         }

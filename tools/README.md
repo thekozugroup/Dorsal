@@ -1,6 +1,17 @@
 # Dorsal QA tools
 
-These helpers use Python 3.8+ and its standard library. Run the commands from `mobile/`.
+These helpers use Python 3.8+ and its standard library. Run the commands in the directory that contains `gradlew`. This is the root of the standalone project or `mobile/` in the fork.
+
+## Offline release check
+
+Put Android SDK Build Tools 35 or newer on `PATH`. Choose a previous signed APK you already trust and the candidate for the [release](../docs/UPDATES.md).
+
+```sh
+python3 -B tools/check_release.py --previous /path/to/Dorsal-0.7.1.apk /path/to/Dorsal-0.7.2.apk
+python3 -B tools/test_check_release.py
+```
+
+The check uses `apksigner`, `zipalign` and `aapt` locally. It checks signature validity, matching signer sets, alignment, the non-debuggable `dev.dorsal` package, the 128 MiB limit, stable versions, increasing version name and code, and the candidate filename. It prints the expected tag, GitHub asset URL, size and SHA-256. It never signs, uploads or contacts GitHub. Verify the upgrade on Android separately.
 
 ## Scripted test pass rates
 

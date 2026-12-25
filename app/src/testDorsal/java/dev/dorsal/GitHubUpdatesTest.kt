@@ -84,7 +84,7 @@ class GitHubUpdatesTest {
                 chain.proceed(request.newBuilder().url(server.url(request.url.encodedPath)).build())
             }.build())
             assertEquals(release, client.check("0.6.0"))
-            assertEquals("abc", client.download(release, cache.root).readText())
+            assertEquals("abc", client.download(release, cache.root).file.readText())
             assertEquals(2, server.requestCount)
             assertEquals("/repos/thekozugroup/dorsal/releases/latest", server.takeRequest().path)
             assertEquals("/thekozugroup/dorsal/releases/download/v0.7.0/Dorsal-0.7.0.apk", server.takeRequest().path)
@@ -164,7 +164,8 @@ class GitHubUpdatesTest {
         redirect(cdn)
         reply("abc", chunked = true)
         val progress = mutableListOf<Int>()
-        val file = updates.download(offer, cache.root) { progress += it }
+        val (file, actualDigest) = updates.download(offer, cache.root) { progress += it }
+        assertEquals(hash, actualDigest)
         assertEquals(listOf(api, "$releases/download/v0.7.0/Dorsal-0.7.0.apk", cdn), requests.map { it.url.toString() })
         assertEquals(File(folder, "Dorsal-0.7.0.apk"), file)
         assertEquals("abc", file.readText())
@@ -181,7 +182,8 @@ class GitHubUpdatesTest {
             assertNull(offer.sha256)
             reply(content)
             val progress = mutableListOf<Int>()
-            val file = updates.download(offer, cache.root) { progress += it }
+            val (file, actualDigest) = updates.download(offer, cache.root) { progress += it }
+            assertEquals(Buffer().writeUtf8(content).readByteString().sha256().hex(), actualDigest)
             assertEquals(content, file.readText())
             assertTrue(progress.size in 3..21)
             assertEquals(0, progress.first())
@@ -207,7 +209,7 @@ class GitHubUpdatesTest {
 
     @Test fun badBytesOrServerErrorsCannotReplaceAnExistingApk() = runBlocking {
         reply("abc")
-        val saved = updates.download(release, cache.root)
+        val saved = updates.download(release, cache.root).file
         for (content in listOf("abd", "ab", "abcd")) {
             reply(content, chunked = true)
             val progress = mutableListOf<Int>()

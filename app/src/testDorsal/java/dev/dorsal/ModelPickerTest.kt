@@ -9,8 +9,10 @@ import dev.dorsal.agent.ModelDiscovery
 import okhttp3.Call
 import okhttp3.EventListener
 import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.*
@@ -22,6 +24,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.net.InetAddress
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -115,6 +118,70 @@ class ModelPickerTest {
         assertEquals(1, server.requestCount)
         assertEquals("manual", value("Model ID"))
         ui.onNodeWithText("Save settings").assertIsEnabled()
+    }
+
+    @Test fun searchAtTheCatalogLimitKeepsTheLatestQueryAndDoesNotRefetch() {
+        val ids = Array(2048) { "A".repeat(153) + "-" + it }
+        ids[0] = "First model"
+        ids[2047] = "Studio/한글 Example 2B"
+        models(*ids)
+        field("API endpoint").performClick().performTextReplacement("$origin/v1/responses")
+        field("API endpoint").performImeAction()
+        await("Browse 2048 models")
+        field("Browse 2048 models").performClick()
+        ui.onNodeWithText("First model").assertIsDisplayed()
+        val input = field("Search models")
+        input.performTextReplacement("a".repeat(79) + "b")
+        input.performTextReplacement("  한글 EXAMPLE  ")
+        await(ids.last())
+        ui.onNodeWithText("First model").assertDoesNotExist()
+        ui.onNodeWithText(ids.last()).assertIsDisplayed().assertIsEnabled().performClick()
+        assertEquals(ids.last(), value("Model ID"))
+        assertEquals(1, server.requestCount)
+        ui.onNodeWithText("Search models").assertDoesNotExist()
+    }
+
+    @Test fun clearingLargeSearchResetsTheListToItsFirstRow() {
+        val ids = Array(120) { "Model $it" }
+        models(*ids)
+        field("API endpoint").performClick().performTextReplacement("$origin/v1")
+        field("API endpoint").performImeAction()
+        await("Browse 120 models")
+        field("Browse 120 models").performClick()
+        val search = field("Search models")
+        search.performTextReplacement("Model 1")
+        await("Model 10")
+        ui.onNode(hasScrollToIndexAction()).performScrollToIndex(12)
+        ui.onNodeWithText("Model 101").assertIsDisplayed()
+        ui.onNodeWithText("Model 10").assertDoesNotExist()
+        search.performTextClearance()
+        await("Model 0")
+        ui.onNodeWithText("Model 0").assertIsDisplayed().assertIsEnabled()
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test fun typingAnIdDuringAnExplicitRefreshKeepsTheOriginalRequest() {
+        val release = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                release.await(5, TimeUnit.SECONDS)
+                return MockResponse().setBody("""{"data":[{"id":"listed"}]}""")
+            }
+        }
+        field("API endpoint").performClick().performTextReplacement("$origin/v1")
+        field("Refresh models").performClick()
+        try {
+            ui.waitForIdle()
+            assertEquals("/v1/models", server.takeRequest(5, TimeUnit.SECONDS)?.path)
+            field("Model ID").performTextReplacement("manual")
+            settle()
+            assertFalse(canceled.get())
+        } finally {
+            release.countDown()
+        }
+        await("Browse 1 model")
+        assertEquals("manual", value("Model ID"))
+        assertEquals(1, server.requestCount)
     }
 
     @Test fun changingTheEndpointDropsTheOldKeyAndResultsButKeepsTheManualId() {

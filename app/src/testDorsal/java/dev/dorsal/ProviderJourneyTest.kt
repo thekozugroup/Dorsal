@@ -28,6 +28,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
 import java.io.File
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import javax.crypto.KeyGenerator
@@ -294,6 +295,45 @@ class ProviderJourneyTest {
         assertTrue(requests.isEmpty())
     }
 
+    @Test fun correctingTheFirstKeyCharacterLeavesTheEndpointAndModelIntact() {
+        tab("Settings")
+        field("Custom").performClick()
+        field("Model ID").performTextReplacement("studio/example")
+        field("API endpoint").performClick().performTextReplacement("https://one.test/v1")
+        val key = field("API key · optional")
+        key.performClick().performTextInput("s")
+        key.performTextReplacement("t")
+        key.performTextClearance()
+        settleDiscovery()
+        key.assertIsFocused()
+        assertTrue(requests.isEmpty())
+        assertEquals("https://one.test/v1", value("API endpoint"))
+        assertEquals("studio/example", value("Model ID"))
+        key.performTextInput("fixture-corrected")
+        key.performImeAction()
+        settleDiscovery()
+        assertEquals("Bearer fixture-corrected", requests.poll(3, TimeUnit.SECONDS)?.header("Authorization"))
+        ui.onNodeWithText("Save settings").assertIsEnabled()
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test fun removingEvenASingleCharacterKeyAfterRefocusScrubsPlainCopies() {
+        tab("Settings")
+        field("Custom").performClick()
+        field("Model ID").performTextReplacement("studio/example")
+        field("API endpoint").performClick().performTextReplacement("https://one.test/v1")
+        val key = field("API key · optional")
+        key.performClick().performTextInput("s")
+        key.performImeAction()
+        key.assertIsNotFocused()
+        key.performClick().performTextClearance()
+        assertEquals("", value("API endpoint"))
+        assertEquals("", value("Model ID"))
+        ui.onNodeWithText("Save settings").assertIsNotEnabled()
+        settleDiscovery()
+        assertTrue(requests.isEmpty())
+    }
+
     @Test fun oversizedPastesClearOldValuesAndBlockSaveUntilCorrected() {
         tab("Settings")
         field("Custom").performClick()
@@ -327,28 +367,71 @@ class ProviderJourneyTest {
     }
 
     @Test fun saveRejectsFieldAndProviderEventsBeforeTheNextFrame() {
+        // Hold the test key until both queued events have been delivered. An unblocked
+        // keyless preferences commit sometimes finishes before save() even returns.
+        val release = CountDownLatch(1)
+        val fixture = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val store = Preferences(ui.activity) {
+            check(release.await(5, TimeUnit.SECONDS))
+            fixture
+        }
+        val model = ui.runOnIdle { ViewModelProvider(ui.activity)[DorsalModel::class.java] }
+        ui.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); !model.saving }
+        ui.runOnIdle { ReflectionHelpers.setField(model, "preferences", store) }
         tab("Settings")
         field("Custom").performClick()
         field("API endpoint").performTextReplacement("https://one.example/v1")
         field("Model ID").performTextReplacement("local/model")
+        field("API key · optional").performTextReplacement("save-fixture")
         val switch = field("OpenRouter").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         val setModel = field("Model ID").fetchSemanticsNode().config[SemanticsActions.SetText].action!!
         val save = field("Save settings").assertIsEnabled().fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         // Deliver already-queued events on the same UI turn as Save, before recomposition disables the fields.
-        ui.runOnIdle {
-            val model = ViewModelProvider(ui.activity)[DorsalModel::class.java]
-            val before = model.settingsDraft
-            save()
-            assertTrue(model.saving)
-            setModel(AnnotatedString("different"))
-            assertEquals(before, model.settingsDraft)
-            switch()
-            assertEquals(before, model.settingsDraft)
+        try {
+            ui.runOnIdle {
+                val before = model.settingsDraft
+                save()
+                assertTrue(model.saving)
+                setModel(AnnotatedString("different"))
+                assertEquals(before, model.settingsDraft)
+                switch()
+                assertEquals(before, model.settingsDraft)
+            }
+        } finally {
+            release.countDown()
         }
-        ui.waitUntil(5_000) { ui.onAllNodesWithText("Try a demo").fetchSemanticsNodes().isNotEmpty() }
+        try {
+            ui.waitUntil(5_000) { ui.onAllNodesWithText("Try a demo").fetchSemanticsNodes().isNotEmpty() }
+            assertEquals("local/model", store.load().model)
+            tab("Settings")
+            assertEquals("local/model", value("Model ID"))
+            restoreOnDevice()
+        } finally {
+            store.save(AgentSettings())
+        }
+    }
+
+    @Test fun discardAndProviderSwitchIgnoreCallbacksFromThePriorForm() {
+        val model = ui.runOnIdle { ViewModelProvider(ui.activity)[DorsalModel::class.java] }
         tab("Settings")
-        assertEquals("local/model", value("Model ID"))
-        restoreOnDevice()
+        field("Custom").performClick()
+        val fieldEdit = field("Model ID").fetchSemanticsNode().config[SemanticsActions.SetText].action!!
+        val change = field("OpenRouter").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        ui.runOnIdle {
+            change()
+            fieldEdit(AnnotatedString("stale"))
+            assertEquals(AgentSettings(Provider.OPENROUTER), model.settingsDraft)
+        }
+        val staleEdit = field("Model · optional").fetchSemanticsNode().config[SemanticsActions.SetText].action!!
+        val staleTap = field("ChatGPT").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        val discard = field("Discard").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        ui.runOnIdle {
+            discard()
+            staleEdit(AnnotatedString("late-name"))
+            staleTap()
+            assertEquals(null, model.settingsDraft)
+        }
+        field("On device").assertIsSelected()
     }
 
     @Test fun keylessCustomSetupExplainsInvalidIdsAndReopensWithASavedUnicodePath() {

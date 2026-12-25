@@ -3,6 +3,9 @@ package dev.dorsal
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -12,6 +15,8 @@ import androidx.compose.material3.TextField
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.ImeAction
@@ -24,7 +29,10 @@ import androidx.lifecycle.repeatOnLifecycle
 import dev.dorsal.agent.AgentSettings
 import dev.dorsal.agent.ModelDiscovery
 import dev.dorsal.agent.ModelList
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 /** Inline, so model-list availability never gates entry or saving of a manual ID. */
 @Composable
@@ -40,24 +48,29 @@ internal fun ModelPicker(
     val focus = LocalFocusManager.current
     val address = form.endpoint
     val credential = form.key
-    val automatic = editedHere && (saved.endpoint != address || saved.key != credential)
     var refresh by remember(address, credential) { mutableIntStateOf(0) }
     val attempt = refresh
-    var result by remember(address, credential, attempt) { mutableStateOf<ModelList?>(null) }
+    // Typing a manual ID cancels automatic discovery, but must not restart an explicit refresh.
+    val requested = attempt != 0 || (editedHere && (saved.endpoint != address || saved.key != credential))
+    var result by remember(address, credential, saved.key, attempt) { mutableStateOf<ModelList?>(null) }
     var loading by remember(address, credential, attempt) { mutableStateOf(false) }
     var expanded by remember(address, credential, attempt) { mutableStateOf(false) }
     fun reload() {
         focus.clearFocus()
         refresh++
     }
-    LaunchedEffect(lifecycle, address, credential, attempt, editing, automatic) {
-        if (editing || (!automatic && attempt == 0)) return@LaunchedEffect
+    LaunchedEffect(lifecycle, address, credential, saved.key, attempt, editing, requested) {
+        if (editing || !requested) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             if (result != null) return@repeatOnLifecycle
             if (attempt == 0) delay(900)
             loading = true
             try {
-                result = discovery.fetch(address, credential)
+                val list = discovery.fetch(address, credential)
+                // The decoder already filters the supplied key. Keep a previous key local
+                // when switching servers and avoid scanning a large catalog on the UI thread.
+                result = if (saved.key.isBlank() || saved.key == credential) list else
+                    withContext(Dispatchers.Default) { ModelList(list.ids.filterNot(saved::containsKeyIn), list.hint) }
             } finally {
                 loading = false
             }
@@ -65,8 +78,8 @@ internal fun ModelPicker(
     }
 
     val reply = result
-    val ids = remember(reply, saved) { reply?.ids.orEmpty().filterNot(saved::containsKeyIn) }
-    if (reply == null && (editing || (!automatic && attempt == 0))) {
+    val ids = reply?.ids.orEmpty()
+    if (reply == null && (editing || !requested)) {
         FrostButton(::reload) {
             Mark(Glyph.Retry)
             Spacer(Modifier.width(8.dp))
@@ -97,26 +110,62 @@ internal fun ModelPicker(
     }
     if (!expanded || ids.isEmpty()) return
     reply?.hint?.takeIf { it.isNotEmpty() }?.let { Text(it, color = detail) }
+    ModelSearch(ids, form.model.trim()) { id ->
+        focus.clearFocus()
+        choose(id)
+        expanded = false
+    }
+}
+
+private class Matches(val term: String, val ids: List<String>)
+
+@Composable
+private fun ModelSearch(ids: List<String>, selectedId: String, choose: (String) -> Unit) {
     var search by remember { mutableStateOf("") }
-    TextField(search, { search = it.take(160) }, Modifier.fillMaxWidth(), singleLine = true,
+    val query = search.trim()
+    val scroll = rememberLazyListState()
+    var results by remember(ids) { mutableStateOf(Matches("", ids)) }
+    LaunchedEffect(ids, query) {
+        if (query == results.term) return@LaunchedEffect
+        val found = when {
+            query.isEmpty() -> ids
+            ids.size <= 32 -> ids.filter { it.contains(query, ignoreCase = true) }
+            else -> withContext(Dispatchers.Default) {
+                ids.filter { id ->
+                    ensureActive()
+                    id.contains(query, ignoreCase = true)
+                }
+            }
+        }
+        results = Matches(query, found)
+        scroll.requestScrollToItem(0)
+    }
+    // Reveal the field and first choice together. The rest stays in the scrollable list.
+    val reveal = remember { BringIntoViewRequester() }
+    val density = LocalDensity.current
+    val keyboard = WindowInsets.ime.getBottom(density) > 0
+    LaunchedEffect(keyboard) {
+        withFrameNanos { }
+        reveal.bringIntoView(Rect(0f, 0f, 1f, with(density) { 124.dp.toPx() }))
+    }
+    TextField(search, { search = it.take(160) }, Modifier.fillMaxWidth().bringIntoViewRequester(reveal), singleLine = true,
         label = { Text("Search models") }, leadingIcon = { Mark(Glyph.Search) },
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
         colors = fieldColors(), shape = RoundedCornerShape(20.dp))
-    val matches = remember(ids, search) { ids.filter { it.contains(search.trim(), ignoreCase = true) } }
+    // Preserve list height while a newer query runs, but don't accept a stale selection.
+    val matches = results.ids
     if (matches.isEmpty()) Text("No matching models. Try another name or enter an ID.", color = detail)
     else LazyColumn(
         Modifier.fillMaxWidth().heightIn(max = 172.dp).selectableGroup(),
+        state = scroll,
         verticalArrangement = Arrangement.spacedBy(groupSpacing)
     ) {
         itemsIndexed(matches) { index, id ->
-            val selected = id == form.model.trim()
+            val selected = id == selectedId
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .groupItem(selected, index == 0, index == matches.lastIndex)
-                .selectable(selected, role = Role.RadioButton) {
-                    focus.clearFocus()
-                    choose(id)
-                    expanded = false
-                }.padding(horizontal = 16.dp, vertical = 10.dp),
+                .selectable(selected, enabled = query == results.term, role = Role.RadioButton) { choose(id) }
+                .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(id, Modifier.weight(1f), maxLines = 3, overflow = TextOverflow.Ellipsis)
                 if (selected) Mark(Glyph.Check, accent)

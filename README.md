@@ -2,9 +2,11 @@
 
 Use your Flipper Zero as the interface for an assistant that runs on your Android phone. Choose a task with the physical buttons and read the result on the Flipper’s display. You can also ask a question on your phone and pin a set of checks to the hardware menu.
 
+This snapshot predates the repository capitalization fix. If you installed 0.7.2, open the signed APK for version 0.7.3 or later over your existing app once.
+
 ![Dorsal chat, conversation history, Forge, Apps and Settings](docs/screens.png)
 
-This directory is a standalone Android Studio project. It includes **Vesper Device**, a smaller Bluetooth diagnostics edition based on the original V3SP3R interface. Both install on Android 8.0 or later and have separate app IDs. You can keep both installed. Connect only one app to the Flipper at a time.
+This directory is a standalone Android Studio project. It includes **Vesper Device**, a smaller Bluetooth diagnostics edition based on the original V3SP3R interface. The two editions have separate app IDs. You can keep both installed. Connect only one app to the Flipper at a time.
 
 [GitHub releases](https://github.com/thekozugroup/dorsal/releases) · [Setup and app journeys](docs/JOURNEYS.md) · [Quality review](QA.md)
 
@@ -66,6 +68,8 @@ Enter a local command by itself. Actions run immediately when selected. To compa
 
 **On device** is the default. It recognizes common English words and compound questions offline. For cloud routing, open **Settings → Assistant**, choose a provider, enter its key and tap **Save settings**. A model must support function calling. Availability, pricing and quotas depend on the provider.
 
+Selecting a provider starts a draft. Until you save it, Chat and Forge keep using the saved assistant. A notice names the active provider while you have unsaved changes. **Discard** restores the saved profile. The demo always uses the phone.
+
 | Provider | Configuration |
 | --- | --- |
 | OpenRouter | OpenRouter API key and model ID. Default is `openai/gpt-4.1-mini`. OpenRouter can forward the request to another model host. |
@@ -78,6 +82,8 @@ Enter a local command by itself. Actions run immediately when selected. To compa
 In **Settings → Custom**, enter the API endpoint and tap **Next**. If the server needs a key, enter it and tap **Done**. After you finish editing, Dorsal requests the server’s `models` list. Choose **Browse models**, search locally and select a model. If you already know the exact ID, typing in **Model ID** cancels a pending automatic lookup. Model listings can include models that do not support tool calls. Use **Refresh models** to fetch a new list. Dorsal skips discovery in the demo. Listing models does not send chat messages.
 
 For example, `https://example.org/gateway/v1/responses` and `https://example.org/gateway/v1/chat/completions` both use `GET https://example.org/gateway/v1/models`. If the gateway omits this route, enter the model ID yourself. Editing the address clears the old results. A trailing slash keeps your key if the validated destination stays the same. A different or invalid address clears the key field and shows a reminder.
+
+Dorsal reads up to 1 MiB of model metadata and shows the first 2,048 unique, usable IDs in server order. Searches ignore case and work with non-English names. Search terms stay on your phone. Typing during a manual refresh keeps that request running and preserves the ID you entered.
 
 **Custom** supports the [Chat Completions](https://platform.openai.com/docs/api-reference/chat/create) and [Responses](https://platform.openai.com/docs/api-reference/responses/create) formats. An origin such as `https://example.org` gets `/v1/chat/completions`. A base such as `https://example.org/gateway/v1` gets `/chat/completions`. For an exact endpoint, include the full path ending in `/chat/completions` or `/responses`.
 

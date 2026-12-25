@@ -23,10 +23,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.*
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
 internal sealed interface UpdateStatus {
     data object Idle : UpdateStatus
@@ -34,7 +33,9 @@ internal sealed interface UpdateStatus {
     data object Current : UpdateStatus
     data class Available(val release: DorsalRelease, val evicted: Boolean = false) : UpdateStatus
     data class Downloading(val release: DorsalRelease, val percent: Int) : UpdateStatus
-    data class Ready(val release: DorsalRelease, val apk: File) : UpdateStatus
+    data class Ready(val release: DorsalRelease, val download: DownloadedApk) : UpdateStatus {
+        val apk get() = download.file
+    }
     data class Failed(val message: String) : UpdateStatus
 }
 
@@ -57,7 +58,7 @@ internal class UpdateController(
             when {
                 release == null -> UpdateStatus.Current
                 // A tag can be republished. Only reuse the exact asset with a matching digest.
-                prior != null && release.sha256 != null && release == prior.release -> reviewCache(prior)
+                prior != null && release.sha256 != null && release == prior.release -> reviewed(prior)
                 else -> UpdateStatus.Available(release)
             }
         }
@@ -66,33 +67,35 @@ internal class UpdateController(
     fun download() {
         val item = (status as? UpdateStatus.Available)?.release ?: return
         start(UpdateStatus.Downloading(item, 0)) {
-            val apk = source.download(item, context.cacheDir) { percent ->
+            val download = source.download(item, context.cacheDir) { percent ->
                 // The download reader runs on OkHttp's thread. UI updates belong to this job.
                 launch(Dispatchers.Main.immediate) {
                     if (status is UpdateStatus.Downloading) status = UpdateStatus.Downloading(item, percent)
                 }
             }
             ensureActive()
-            validate(context, apk, item.version)
-            UpdateStatus.Ready(item, apk)
+            validate(context, download.file, item.version)
+            UpdateStatus.Ready(item, download)
         }
     }
 
     fun reviewCache() {
         val ready = status as? UpdateStatus.Ready ?: return
         // Android may evict a cached APK while the user is on the permission screen.
-        scope.launch {
-            val reviewed = reviewCache(ready)
-            if (status === ready) status = reviewed
-        }
+        scope.launch { verifyCached(ready) }
     }
 
-    private suspend fun reviewCache(ready: UpdateStatus.Ready): UpdateStatus = withContext(Dispatchers.IO) {
-        val directory = File(context.cacheDir, "updates")
-        if (ready.apk.parentFile == directory && Files.isDirectory(directory.toPath(), NOFOLLOW_LINKS) &&
-            Files.isRegularFile(ready.apk.toPath(), NOFOLLOW_LINKS) &&
-            ready.apk.length() == ready.release.size) ready
+    private suspend fun reviewed(ready: UpdateStatus.Ready): UpdateStatus =
+        if (cachedApkMatches(context, ready.download, ready.release.size)) ready
         else UpdateStatus.Available(ready.release, evicted = true)
+
+    suspend fun verifyCached(ready: UpdateStatus.Ready): Boolean {
+        if (status !== ready) return false
+        val result = reviewed(ready)
+        // A new check may have superseded this file while it was being read.
+        if (status !== ready) return false
+        status = result
+        return result === ready
     }
 
     fun cancel() {
@@ -130,8 +133,11 @@ internal class UpdateController(
 @Composable
 internal fun Updates(controller: UpdateController) {
     val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val scope = rememberCoroutineScope()
     val state = controller.status
     var canInstall by remember { mutableStateOf(false) }
+    var verifying by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         canInstall = context.packageManager.canRequestPackageInstalls()
@@ -149,10 +155,11 @@ internal fun Updates(controller: UpdateController) {
         UpdateStatus.Current -> "No newer APK is available."
         is UpdateStatus.Failed -> state.message
         is UpdateStatus.Available -> if (state.evicted)
-            "The download is missing. Download Dorsal ${state.release.version} again."
+            "The download is missing or has changed. Download Dorsal ${state.release.version} again."
             else "Dorsal ${state.release.version} is available."
         is UpdateStatus.Downloading -> if (state.percent == 100) "Verifying the APK…" else "Downloading ${state.percent}%"
-        is UpdateStatus.Ready -> if (canInstall) "Dorsal ${state.release.version} is ready to install."
+        is UpdateStatus.Ready -> if (verifying) "Verifying the APK…"
+            else if (canInstall) "Dorsal ${state.release.version} is ready to install."
             else "The APK is verified. Allow installs from Dorsal in Android settings, then return here."
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
@@ -184,15 +191,30 @@ internal fun Updates(controller: UpdateController) {
             is UpdateStatus.Available -> Primary("Download · ${Formatter.formatShortFileSize(context, state.release.size)}",
                 Glyph.Save) { message = ""; controller.download() }
             is UpdateStatus.Ready -> {
-                Primary(if (canInstall) "Install ${state.release.version}" else "Open Android settings") {
+                Primary(if (canInstall) "Install ${state.release.version}" else "Open Android settings",
+                    enabled = !verifying) {
+                    if (verifying || controller.status !== state) return@Primary
                     message = ""
-                    try {
-                        if (context.packageManager.canRequestPackageInstalls()) launchUpdate(context, state.apk)
-                        else context.startActivity(Intent(SystemSettings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                            "package:${context.packageName}".toUri()))
-                    } catch (_: Exception) {
-                        controller.reviewCache()
-                        message = "Couldn’t open Android’s installer. Check again or open GitHub releases."
+                    scope.launch {
+                        try {
+                            if (!canInstall) {
+                                context.startActivity(Intent(SystemSettings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    "package:${context.packageName}".toUri()))
+                            } else {
+                                verifying = true
+                                if (!controller.verifyCached(state) || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+                                    return@launch
+                                canInstall = context.packageManager.canRequestPackageInstalls()
+                                if (canInstall) launchUpdate(context, state.apk)
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            controller.reviewCache()
+                            message = "Couldn’t open Android’s installer. Check again or open GitHub releases."
+                        } finally {
+                            verifying = false
+                        }
                     }
                 }
             }
@@ -202,7 +224,7 @@ internal fun Updates(controller: UpdateController) {
             }
         }
         if (state is UpdateStatus.Available || state is UpdateStatus.Ready) {
-            FrostButton({ message = ""; controller.check() }) { Text("Check again") }
+            FrostButton({ message = ""; controller.check() }, enabled = !verifying) { Text("Check again") }
         }
         if (message.isNotEmpty() && (state !is UpdateStatus.Available || !state.evicted)) Text(message, color = detail)
         Group {

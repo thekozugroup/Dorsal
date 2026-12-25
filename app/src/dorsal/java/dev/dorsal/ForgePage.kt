@@ -174,6 +174,7 @@ private fun ForgeStatus(studio: ForgeStudio) {
 private fun ForgeHome(model: DorsalModel) {
     val studio = model.forge
     val focus = LocalFocusManager.current
+    val notice = model.assistantNotice
     val onPhone = model.demo || model.settings.provider == Provider.OFFLINE
     val allowed = !studio.busy && !model.saving && studio.prompt.isNotBlank()
     fun generate() {
@@ -192,7 +193,10 @@ private fun ForgeHome(model: DorsalModel) {
         Spacer(Modifier.height(12.dp))
         Frost(Modifier.fillMaxWidth()) {
             TextField(studio.prompt, { if (it.length <= 1000) studio.prompt = it },
-                Modifier.fillMaxWidth().semantics { contentDescription = "Forge request" },
+                Modifier.fillMaxWidth().semantics {
+                    contentDescription = "Forge request"
+                    if (notice != null) stateDescription = notice
+                },
                 placeholder = { Text("A Sony TV remote with power, volume and mute", color = detail) },
                 minLines = 2, maxLines = 4, enabled = !studio.busy,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
@@ -201,8 +205,9 @@ private fun ForgeHome(model: DorsalModel) {
                     unfocusedContainerColor = Color.Transparent, focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent))
             Row(Modifier.padding(start = 16.dp, end = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (onPhone) "On device" else "Sends this request to ${model.settings.provider.title}",
-                    Modifier.weight(1f), fontSize = 14.sp, lineHeight = 19.sp, color = detail)
+                Text(notice ?: if (onPhone) "On device" else "Sends this request to ${model.settings.provider.title}",
+                    Modifier.weight(1f), fontSize = 14.sp, lineHeight = 19.sp,
+                    color = if (notice == null) detail else accent)
                 Round(Glyph.Arrow, "Create blueprint", ::generate, filled = true, enabled = allowed)
             }
         }

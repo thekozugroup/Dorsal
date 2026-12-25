@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import dev.dorsal.agent.Task
 import dev.dorsal.agent.localShortcut
@@ -127,6 +128,9 @@ internal fun ColumnScope.Conversation(model: DorsalModel, draft: String, edit: (
     }
     val canStop = model.pending != null && !model.displayBusy
     var focused by remember { mutableStateOf(false) }
+    val notice = model.assistantNotice
+    if (notice != null) Text(notice, Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
+        fontSize = 13.sp, lineHeight = 17.sp, color = accent)
     Row(Modifier.fillMaxWidth().padding(top = if (dense) 4.dp else 8.dp, bottom = if (dense) 4.dp else 12.dp),
         verticalAlignment = Alignment.Bottom) {
         Round(Glyph.Plus, "Choose a tool", tools, enabled = model.canSubmit)
@@ -138,9 +142,12 @@ internal fun ColumnScope.Conversation(model: DorsalModel, draft: String, edit: (
             BasicTextField(draft, { if (it.length <= 1000) edit(it) },
                 Modifier.weight(1f).onFocusChanged { focused = it.isFocused }
                     .padding(end = 4.dp, top = 8.dp, bottom = 8.dp)
-                    .semantics { contentDescription = "Question for Dorsal" },
+                    .semantics {
+                        contentDescription = "Question for Dorsal"
+                        if (notice != null) stateDescription = notice
+                    },
                 textStyle = LocalTextStyle.current.copy(color = ink),
-                maxLines = 3, cursorBrush = SolidColor(accent),
+                maxLines = if (notice != null && short && typing) 1 else 3, cursorBrush = SolidColor(accent),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { submit() }),
                 decorationBox = { field ->
