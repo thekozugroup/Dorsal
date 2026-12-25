@@ -30,7 +30,7 @@ The frosted dock has five icons from left to right. Each has a spoken label and 
 
 ## Updating Dorsal
 
-If you have 0.6.1 or earlier, open the signed 0.7.0 APK on your phone to upgrade in place. This adds the Updates page for future releases.
+If you have 0.6.1 or earlier, open the latest signed APK on your phone to upgrade in place. This adds the Updates page for future releases.
 
 Open **Settings → On this phone → Updates**. Choose **Check for updates** to ask [thekozugroup/dorsal](https://github.com/thekozugroup/dorsal) for its latest stable GitHub release. If a newer APK is available, review the notes and tap **Download**. You can cancel a check or download. Dorsal makes no scheduled update requests. Checking and downloading use GitHub directly and never use your model provider or its API key.
 
@@ -75,7 +75,7 @@ Enter a local command by itself. Actions run immediately when selected. To compa
 
 ### Find models on a custom server
 
-In **Settings → Custom**, enter the API endpoint and tap **Next**. If the server needs a key, enter it and tap **Done**. After you finish editing, Dorsal requests the server’s `models` list. Choose **Browse models**, search locally and select a model. You can also type the exact ID in **Model ID**. Model listings can include models that do not support tool calls. For a saved endpoint, use **Refresh models** to fetch a new list. Dorsal skips discovery in the demo. Listing models does not send chat messages.
+In **Settings → Custom**, enter the API endpoint and tap **Next**. If the server needs a key, enter it and tap **Done**. After you finish editing, Dorsal requests the server’s `models` list. Choose **Browse models**, search locally and select a model. If you already know the exact ID, typing in **Model ID** cancels a pending automatic lookup. Model listings can include models that do not support tool calls. Use **Refresh models** to fetch a new list. Dorsal skips discovery in the demo. Listing models does not send chat messages.
 
 For example, `https://example.org/gateway/v1/responses` and `https://example.org/gateway/v1/chat/completions` both use `GET https://example.org/gateway/v1/models`. If the gateway omits this route, enter the model ID yourself. Editing the address clears the old results. A trailing slash keeps your key if the validated destination stays the same. A different or invalid address clears the key field and shows a reminder.
 

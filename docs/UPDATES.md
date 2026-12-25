@@ -4,7 +4,7 @@ Dorsal is distributed as a signed APK. The **Updates** page reads [the latest re
 
 **First upgrade from 0.6.1 or earlier**
 
-Download and open the signed 0.7.0 APK on your phone. Keep the previous version installed so Android can preserve your chats, pairing and settings. The Updates page first appears in 0.7.0.
+Download and open the latest signed APK on your phone. Keep the previous version installed so Android can preserve your chats, pairing and settings. The Updates page first appears in 0.7.0.
 
 ## Publishing a compatible release
 

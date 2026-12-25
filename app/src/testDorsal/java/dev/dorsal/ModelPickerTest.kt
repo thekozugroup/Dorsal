@@ -103,6 +103,20 @@ class ModelPickerTest {
         assertEquals(1, server.requestCount)
     }
 
+    @Test fun typingAnIdCancelsPendingDiscoveryButManualRefreshStillWorks() {
+        models("manual", "another")
+        field("API endpoint").performClick().performTextReplacement("$origin/v1")
+        field("API endpoint").performImeAction()
+        field("Model ID").performTextReplacement("manual")
+        settle()
+        assertEquals(0, server.requestCount)
+        field("Refresh models").performClick()
+        await("Browse 2 models")
+        assertEquals(1, server.requestCount)
+        assertEquals("manual", value("Model ID"))
+        ui.onNodeWithText("Save settings").assertIsEnabled()
+    }
+
     @Test fun changingTheEndpointDropsTheOldKeyAndResultsButKeepsTheManualId() {
         models("first")
         field("Model ID").performTextReplacement("manual")

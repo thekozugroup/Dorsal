@@ -35,6 +35,15 @@ private fun SearchBox(label: String, value: String, modifier: Modifier, update: 
 private fun ChatSummary.stamp(): String = if (token == ChatBook.DEMO) "Temporary demo"
     else "$device · " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(updatedAt))
 
+private fun List<ChatSummary>.historyFooter(): String {
+    val temporary = "Demo chats disappear when you exit the demo."
+    return when (count { it.token == ChatBook.DEMO }) {
+        0 -> "Saved on this phone · up to 100 chats"
+        size -> temporary
+        else -> "This phone keeps up to 100 saved chats. $temporary"
+    }
+}
+
 @Composable
 internal fun HistoryActions(model: DorsalModel, page: Page, fresh: () -> Unit, back: () -> Unit) {
     var confirm by remember(page) { mutableStateOf(false) }
@@ -50,7 +59,7 @@ internal fun HistoryActions(model: DorsalModel, page: Page, fresh: () -> Unit, b
     }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false },
         title = { Text(if (detailPage) "Delete this chat?" else "Delete all chats?") },
-        text = { Text("This removes the saved messages from this phone. You can’t undo this.") },
+        text = { Text("This removes the messages from this phone. You can’t undo this.") },
         confirmButton = {
             FrostButton({
                 confirm = false
@@ -81,7 +90,8 @@ internal fun Chats(model: DorsalModel, show: () -> Unit, home: () -> Unit, compa
         Text(book.failure, color = MaterialTheme.colorScheme.error)
         FrostButton({ book.search() }) { Text("Retry") }
     }
-    if (book.results.isEmpty() && book.failure.isEmpty()) {
+    val results = book.results
+    if (results.isEmpty() && book.failure.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (book.loading) CircularProgressIndicator()
             else Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -99,8 +109,8 @@ internal fun Chats(model: DorsalModel, show: () -> Unit, home: () -> Unit, compa
     }
     LazyColumn(Modifier.fillMaxSize(), state = scroll, verticalArrangement = Arrangement.spacedBy(groupSpacing),
         contentPadding = PaddingValues(bottom = 12.dp)) {
-        itemsIndexed(book.results, key = { _, item -> item.id }) { index, item ->
-            Row(Modifier.fillMaxWidth().groupItem(first = index == 0, last = index == book.results.lastIndex)
+        itemsIndexed(results, key = { _, item -> item.id }) { index, item ->
+            Row(Modifier.fillMaxWidth().groupItem(first = index == 0, last = index == results.lastIndex)
                 .clickable(role = Role.Button) {
                     focus.clearFocus()
                     book.show(item)
@@ -121,7 +131,7 @@ internal fun Chats(model: DorsalModel, show: () -> Unit, home: () -> Unit, compa
                 Mark(Glyph.Next, detail, 18.dp)
             }
         }
-        item { Text("Saved on this phone · up to 100 chats", Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp),
+        if (results.isNotEmpty()) item { Text(results.historyFooter(), Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp),
             color = detail, fontSize = 13.sp) }
     }
 }

@@ -24,8 +24,8 @@ android {
         }
         dorsal {
             dimension 'edition'
-            versionCode 8
-            versionName '0.7.0'
+            versionCode 9
+            versionName '0.7.1'
             resValue 'string', 'app_name', 'Dorsal'
         }
     }
@@ -71,4 +71,14 @@ tasks.withType(Test).configureEach {
         systemProperty 'robolectric.dependency.dir', System.getenv('ROBOLECTRIC_JARS')
     }
     systemProperty 'renders', layout.buildDirectory.dir("renders").get().asFile.absolutePath
+}
+
+// Uses the JVM test classes without packaging the probe or calling a provider in regular builds.
+tasks.register('probeLocalModel', JavaExec) {
+    group = 'verification'
+    description = 'Try synthetic tool calls on a specified local model server'
+    dependsOn 'compileDorsalDebugUnitTestKotlin'
+    classpath = files({ tasks.named('testDorsalDebugUnitTest', Test).get().classpath })
+    mainClass = 'dev.dorsal.agent.LocalModelProbe'
+    args providers.gradleProperty('dorsalPort').getOrElse(''), providers.gradleProperty('dorsalModel').getOrElse('')
 }

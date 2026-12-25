@@ -4,7 +4,7 @@ The first useful result depends on why someone opens Dorsal. A returning owner m
 
 This review applies Code with Beto’s [mobile UI](https://github.com/code-with-beto/skills/tree/246e0c74d8e5752987cf84f3f54b7c92a40f2218/plugins/code-with-beto/skills/cwb-mobile-ui), [onboarding](https://github.com/code-with-beto/skills/tree/246e0c74d8e5752987cf84f3f54b7c92a40f2218/plugins/code-with-beto/skills/cwb-onboarding) and [app icon](https://github.com/code-with-beto/skills/tree/246e0c74d8e5752987cf84f3f54b7c92a40f2218/plugins/code-with-beto/skills/app-icon) guidance. [QA](../QA.md) records release verification separately.
 
-## Dorsal 0.7.0 visual review
+## Dorsal 0.7.1 visual review
 
 The user should be able to switch tasks without losing their place. One background now stays behind all five pages. The brighter aqua sits at the upper left. A smaller amber glow sits at the lower right. Frosted buttons use a translucent fill and a soft reflection above the diffuse backdrop. This keeps the text sharp and avoids copying or blurring each frame. The 2 dp separation and rounded row groups carry over from 0.5.0.
 
@@ -16,6 +16,8 @@ The user should be able to switch tasks without losing their place. One backgrou
 | Use a keyboard or screen reader | Keyboard focus can move through the five tabs. Only the latest active answer is a live region. | Activate a tab with Enter. Opening an archive must not announce earlier replies as new ones. |
 | Use a local model | Custom accepts paths, spaces and Unicode model names. The form explains invalid fields even with no key. | Save a keyless model. Reload a normalized URL with a non-English gateway path. |
 | Choose a model without knowing its ID | The server list appears after editing the address or key. Search runs on the phone. Typing a model ID remains available. | Pause mid-address and verify that there is no request. Finish editing and choose a result. A trailing slash on the same destination keeps the key. Switching gateways clears it and the list. |
+| Enter a known model ID | Typing a model ID cancels a pending automatic lookup. The Save button moves with the form when changing providers. | Enter an ID directly after tapping Next. Check that Refresh can still open the list without changing the ID. Switch to On device and verify the form collapses. |
+| Tell demo chats from saved chats | A filtered list of demo chats explains when they disappear. A mixed list also explains which conversations the phone keeps. | Search for a demo-only result, return to the full list and exit the demo. Real chats should remain available. |
 | Install a new version | Settings shows the installed version, release source, download size, progress and a separate installation action. | Verify cancellation, a missing release, an invalid certificate and permission recovery. Recheck an unchanged download with a matching digest. Reopen a saved blueprint after an in-place upgrade. |
 | Move between pages | Pages slide a short distance and fade through a shared background. The dock selection follows the tap. Buttons retain their full hit areas. | Tap another tab before the first transition ends. Verify the correct page, highlighted icon and spoken selection. |
 | Compare a past reading with another page | Chat restores the reading position when the newest turn is unchanged. | Scroll to the oldest of twelve answers. Visit Forge and return. Send a new question and check the new answer is visible. |

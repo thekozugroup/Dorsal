@@ -126,6 +126,36 @@ class ProviderJourneyTest {
         save.assertIsNotEnabled()
     }
 
+    @Test fun changingProviderMovesSaveAlongWithTheFields() {
+        tab("Settings")
+        val custom = field("Custom")
+        fun saveTop() = ui.onNodeWithText("Save settings").getUnclippedBoundsInRoot().top.value
+        val start = saveTop()
+        ui.mainClock.autoAdvance = false
+        try {
+            custom.performClick()
+            ui.mainClock.advanceTimeByFrame()
+            ui.waitForIdle()
+            ui.mainClock.advanceTimeBy(96)
+            val expanding = saveTop()
+            ui.mainClock.advanceTimeBy(250)
+            val full = saveTop()
+            assertTrue("Save should travel down the page ($start $expanding $full)",
+                expanding > start && expanding < full)
+            ui.onNodeWithText("On device").performClick()
+            ui.mainClock.advanceTimeByFrame()
+            ui.waitForIdle()
+            ui.mainClock.advanceTimeBy(96)
+            val shrinking = saveTop()
+            ui.mainClock.advanceTimeBy(250)
+            val end = saveTop()
+            assertTrue("Save should return gradually ($full $shrinking $end)",
+                shrinking < full && shrinking > end)
+            assertEquals(start, end, 1f)
+            ui.onNodeWithText("API endpoint").assertDoesNotExist()
+        } finally { ui.mainClock.autoAdvance = true }
+    }
+
     @Test fun rotatingAndVisitingOtherTabsKeepTheDraftBoundToItsEndpoint() {
         tab("Settings")
         field("Custom").performClick()
@@ -205,14 +235,61 @@ class ProviderJourneyTest {
         field("Custom").performClick()
         for (replacement in listOf("", "x".repeat(1025))) {
             field("API endpoint").performClick().performTextReplacement("https://one.test/draft-token/v1")
+            assertTrue("Unexpected request while editing URL", requests.isEmpty())
             field("Model ID").performTextReplacement("local/draft-token")
+            assertTrue("Unexpected request during form entry", requests.isEmpty())
             field("API key · optional").performClick().performTextReplacement("draft-token")
+            assertTrue("Unexpected request while editing key", requests.isEmpty())
             field("API key · optional").performTextReplacement(replacement)
             assertEquals("", value("API endpoint"))
             assertEquals("", value("Model ID"))
             assertEquals("", value("API key · optional"))
             ui.onNodeWithText("Save settings").assertIsNotEnabled()
         }
+        settleDiscovery()
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test fun extendingAKeyAfterRefocusScrubsCopiesOfThePreviousKey() {
+        tab("Settings")
+        field("Custom").performClick()
+        field("Model ID").performTextReplacement("local/draft-token")
+        field("API endpoint").performClick().performTextReplacement("https://one.test/draft-token/v1")
+        val key = field("API key · optional")
+        key.performClick().performTextReplacement("draft-token")
+        key.performImeAction()
+        key.assertIsNotFocused()
+        ui.onNodeWithText("Save settings").assertIsNotEnabled()
+        key.performClick().performTextReplacement("draft-token-2")
+        key.performImeAction()
+        assertEquals("", value("API endpoint"))
+        assertEquals("", value("Model ID"))
+        ui.onNodeWithText("Remove the API key from the address.").assertExists()
+        ui.onNodeWithText("Remove the API key from the model ID.").assertExists()
+        ui.onNodeWithText("Save settings").assertIsNotEnabled()
+        settleDiscovery()
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test fun uninterruptedKeyTypingKeepsFieldsThatMatchACommonPrefixAndLooksUpOnce() {
+        tab("Settings")
+        field("Custom").performClick()
+        field("Model ID").performTextReplacement("studio/example")
+        field("API endpoint").performClick().performTextReplacement("https://one.test/v1/")
+        val key = field("API key · optional")
+        key.performClick().performTextInput("s")
+        settleDiscovery()
+        key.assertIsFocused().performTextInput("k-fixture")
+        settleDiscovery()
+        assertTrue(requests.isEmpty())
+        key.performImeAction()
+        settleDiscovery()
+        val request = requests.poll(3, TimeUnit.SECONDS)!!
+        assertEquals("/v1/models", request.url.encodedPath)
+        assertEquals("Bearer sk-fixture", request.header("Authorization"))
+        assertEquals("https://one.test/v1/", value("API endpoint"))
+        assertEquals("studio/example", value("Model ID"))
+        ui.onNodeWithText("Save settings").assertIsEnabled()
         settleDiscovery()
         assertTrue(requests.isEmpty())
     }

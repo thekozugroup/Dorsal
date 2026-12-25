@@ -17,6 +17,20 @@ Missing or filtered cases, duplicates, empty suites, skipped cases, errors, fail
 
 **A 100% group means every required scripted case passed.** This measures the executed test inventory. It cannot establish field quality, product completeness, code coverage or phone performance. `LocalTimingTest` checks correctness and records host JVM smoke timings only. It enforces no phone speed target.
 
+## Trying a local tool-calling model
+
+The optional model probe uses Dorsal’s actual model discovery, request builder and response parser on the host JVM. It never opens a Bluetooth connection. A normal build or unit test run makes no model requests.
+
+Use an already running local server that exposes `/v1/models`, `/v1/chat/completions` and `/v1/responses`. It must accept keyless requests at `127.0.0.1`. Select a port explicitly. If the model list contains several IDs, pass one using `-PdorsalModel=ID`.
+
+```sh
+./gradlew :app:probeLocalModel -PdorsalPort=8415
+```
+
+The probe sends fixed example questions and an editable remote request to both API routes. It checks the returned tool names and requested buttons. It never sends real history, readings or keys, saves a blueprint or runs the selected device tasks. Use a local inference server you control. A forwarding gateway may bill for up to 30 inference requests.
+
+The first 15 checks cover model discovery, common device questions, a compound request and Forge. A second set of 16 covers other readings, alternative wording and a greeting. A mismatch prints the affected question and fails the task. This separate result depends on the model, inference settings, API support and host speed. The regular app can still recognize many tasks offline.
+
 ## Android frame timing
 
 Use Android platform tools with a previously authorized device. Replace `SERIAL` with the selected device's ADB serial.

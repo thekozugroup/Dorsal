@@ -52,6 +52,7 @@ internal fun Settings(model: DorsalModel, home: () -> Unit, pair: () -> Unit, de
     // A pause in the middle of typing is not a completed endpoint or credential.
     var editingAddress by remember(provider) { mutableStateOf(false) }
     var editingKey by remember(provider) { mutableStateOf(false) }
+    var keyEditedSinceFocus by remember(provider, active) { mutableStateOf(false) }
     var editedHere by remember(provider, active) { mutableStateOf(false) }
     fun edit(change: AgentSettings.() -> AgentSettings) {
         if (!model.saving) model.settingsDraft = (model.settingsDraft ?: model.settings).change()
@@ -59,7 +60,9 @@ internal fun Settings(model: DorsalModel, home: () -> Unit, pair: () -> Unit, de
     // The user may have put the key in a plain field before typing it in the password field.
     // Scrub those copies before dropping the only in-memory reference used to detect them.
     fun AgentSettings.replaceKey(next: String): AgentSettings {
-        if (this.key.isBlank() || next == this.key || (editingKey && next.startsWith(this.key))) return copy(key = next)
+        // A prefix like "s" can match "https". Treat it as unfinished only within one edit session.
+        if (this.key.isBlank() || next == this.key ||
+            (keyEditedSinceFocus && next.startsWith(this.key))) return copy(key = next)
         val inAddress = containsKeyIn(endpoint) || containsKeyIn(customUrl(endpoint).orEmpty())
         val inModel = containsKeyIn(this.model)
         if (inAddress) addressError = KEY_IN_ADDRESS
@@ -127,88 +130,98 @@ internal fun Settings(model: DorsalModel, home: () -> Unit, pair: () -> Unit, de
                 }
             }
         }
-        Text(when (provider) {
-            Provider.OFFLINE -> "Common questions and commands run on this phone. No API key needed."
-            Provider.OPENAI -> "Uses the OpenAI API. A ChatGPT subscription does not cover API usage."
-            Provider.CUSTOM -> "Use HTTPS or a server on this phone at http://localhost. Choose a model that supports tools." +
-                if (model.demo) " Leave demo to look up models." else " Tap Next or Done to load models using your key if provided."
-            else -> "Typed questions go to ${provider.title}. Provider charges may apply."
-        }, color = detail)
-        if (!local) {
-            val shape = RoundedCornerShape(20.dp)
-            val colors = fieldColors()
-            if (custom) TextField(address, {
-                edit {
-                    if (this.provider != Provider.CUSTOM || endpoint == it) return@edit this
-                    editedHere = true
-                    val target = customUrl(it)
-                    addressError = when {
-                        it.length > 2048 -> "Use an API endpoint of 2,048 characters or fewer."
-                        containsKeyIn(it) || containsKey(it) || containsKeyIn(target.orEmpty()) ||
-                            containsKey(target.orEmpty()) -> KEY_IN_ADDRESS
+        // Keep Save and the rows below it attached to the form as providers, model
+        // results and error hints change. The text fields keep their focus and selection.
+        Column(Modifier.fillMaxWidth().animateContentSize(tween(180)),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(when (provider) {
+                Provider.OFFLINE -> "Common questions and commands run on this phone. No API key needed."
+                Provider.OPENAI -> "Uses the OpenAI API. A ChatGPT subscription does not cover API usage."
+                Provider.CUSTOM -> "Use HTTPS or a server on this phone at http://localhost. Choose a model that supports tools." +
+                    if (model.demo) " Leave demo to look up models." else " Tap Next or Done to load models using your key if provided."
+                else -> "Typed questions go to ${provider.title}. Provider charges may apply."
+            }, color = detail)
+            if (!local) {
+                val shape = RoundedCornerShape(20.dp)
+                val colors = fieldColors()
+                if (custom) TextField(address, {
+                    edit {
+                        if (this.provider != Provider.CUSTOM || endpoint == it) return@edit this
+                        editedHere = true
+                        val target = customUrl(it)
+                        addressError = when {
+                            it.length > 2048 -> "Use an API endpoint of 2,048 characters or fewer."
+                            containsKeyIn(it) || containsKey(it) || containsKeyIn(target.orEmpty()) ||
+                                containsKey(target.orEmpty()) -> KEY_IN_ADDRESS
+                            else -> null
+                        }
+                        val next = copy(endpoint = if (addressError == null) it else "")
+                        if (addressError == null && target != null && target == customUrl(endpoint)) next
+                        else {
+                            if (this.key.isNotBlank()) keyCleared = true
+                            keyTooLong = false
+                            next.replaceKey("")
+                        }
+                    }
+                }, Modifier.fillMaxWidth().onFocusChanged { editingAddress = it.isFocused },
+                    enabled = !model.saving, shape = shape, colors = colors, label = { Text("API endpoint") },
+                    placeholder = { Text("https://example.com/v1") },
+                    supportingText = { Text(addressError ?: if (address.isBlank()) "API base URL, /chat/completions or /responses"
+                        else if (keyInAddress) KEY_IN_ADDRESS
+                        else if (url == null) "Enter an HTTPS address without credentials. Only api-version is allowed in the query."
+                        else "Requests go to $url") },
+                    isError = addressError != null || (address.isNotBlank() && (url == null || keyInAddress)), singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Next))
+                if (custom && keyCleared && form != current) Text(
+                    "Changing the endpoint cleared your API key. Re-enter it or save without a key.",
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = detail)
+                TextField(name, { edit {
+                    // Typing a manual ID supersedes pending auto-discovery. Editing the
+                    // server or key again, or choosing Refresh, can start a new lookup.
+                    if (this.model != it) editedHere = false
+                    modelError = when {
+                        it.length > 160 -> MODEL_LENGTH
+                        containsKeyIn(it) || containsKey(it) -> KEY_IN_MODEL
                         else -> null
                     }
-                    val next = copy(endpoint = if (addressError == null) it else "")
-                    if (addressError == null && target != null && target == customUrl(endpoint)) next
-                    else {
-                        if (this.key.isNotBlank()) keyCleared = true
-                        keyTooLong = false
-                        next.replaceKey("")
-                    }
+                    copy(model = if (modelError == null) it else "")
+                } }, Modifier.fillMaxWidth(),
+                    enabled = !model.saving, shape = shape, colors = colors,
+                    label = { Text(if (custom) "Model ID" else "Model · optional") },
+                    supportingText = { Text(modelIssue ?: if (custom) "Use the model name from your server." else "Default · ${provider.defaultModel}") },
+                    isError = modelIssue != null && (modelError != null || name.isNotEmpty() || url != null),
+                    singleLine = true, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next))
+                if (!custom && modelError != null) FrostButton({ modelError = null }, enabled = !model.saving) {
+                    Text("Use default model")
                 }
-            }, Modifier.fillMaxWidth().onFocusChanged { editingAddress = it.isFocused },
-                enabled = !model.saving, shape = shape, colors = colors, label = { Text("API endpoint") },
-                placeholder = { Text("https://example.com/v1") },
-                supportingText = { Text(addressError ?: if (address.isBlank()) "API base URL, /chat/completions or /responses"
-                    else if (keyInAddress) KEY_IN_ADDRESS
-                    else if (url == null) "Enter an HTTPS address without credentials. Only api-version is allowed in the query."
-                    else "Requests go to $url") },
-                isError = addressError != null || (address.isNotBlank() && (url == null || keyInAddress)), singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Next))
-            if (custom && keyCleared && form != current) Text(
-                "Changing the endpoint cleared your API key. Re-enter it or save without a key.",
-                Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = detail)
-            TextField(name, { edit {
-                modelError = when {
-                    it.length > 160 -> MODEL_LENGTH
-                    containsKeyIn(it) || containsKey(it) -> KEY_IN_MODEL
-                    else -> null
+                TextField(key, { edit {
+                    // A late IME callback from the old field must never bind its key to a new URL.
+                    if (this.provider != form.provider || endpoint != address) return@edit this
+                    if (this.key != it) editedHere = true
+                    keyTooLong = it.length > 1024
+                    if (!keyTooLong && it.isNotBlank()) keyCleared = false
+                    val next = replaceKey(if (keyTooLong) "" else it)
+                    if (this.key != next.key) keyEditedSinceFocus = editingKey
+                    next
+                } }, Modifier.fillMaxWidth().onFocusChanged {
+                    editingKey = it.isFocused
+                    if (!editingKey) keyEditedSinceFocus = false
+                },
+                    enabled = !model.saving, shape = shape, colors = colors,
+                    label = { Text(when (provider) {
+                        Provider.CUSTOM -> "API key · optional"
+                        Provider.OPENAI -> "OpenAI API key"
+                        else -> "${provider.title} API key"
+                    }) }, isError = keyIssue != null, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false,
+                        imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }))
+                if (keyIssue != null) Text(keyIssue, color = MaterialTheme.colorScheme.error)
+                if (custom && keyTooLong) FrostButton({ keyTooLong = false }, enabled = !model.saving) {
+                    Text("Continue without a key")
                 }
-                copy(model = if (modelError == null) it else "")
-            } }, Modifier.fillMaxWidth(),
-                enabled = !model.saving, shape = shape, colors = colors,
-                label = { Text(if (custom) "Model ID" else "Model · optional") },
-                supportingText = { Text(modelIssue ?: if (custom) "Use the model name from your server." else "Default · ${provider.defaultModel}") },
-                isError = modelIssue != null && (modelError != null || name.isNotEmpty() || url != null),
-                singleLine = true, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next))
-            if (!custom && modelError != null) FrostButton({ modelError = null }, enabled = !model.saving) {
-                Text("Use default model")
-            }
-            TextField(key, { edit {
-                // A late IME callback from the old field must never bind its key to a new URL.
-                if (this.provider != form.provider || endpoint != address) return@edit this
-                if (this.key != it) editedHere = true
-                keyTooLong = it.length > 1024
-                if (!keyTooLong && it.isNotBlank()) keyCleared = false
-                replaceKey(if (keyTooLong) "" else it)
-            } }, Modifier.fillMaxWidth().onFocusChanged { editingKey = it.isFocused },
-                enabled = !model.saving, shape = shape, colors = colors,
-                label = { Text(when (provider) {
-                    Provider.CUSTOM -> "API key · optional"
-                    Provider.OPENAI -> "OpenAI API key"
-                    else -> "${provider.title} API key"
-                }) }, isError = keyIssue != null, singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false,
-                    imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }))
-            if (keyIssue != null) Text(keyIssue, color = MaterialTheme.colorScheme.error)
-            if (custom && keyTooLong) FrostButton({ keyTooLong = false }, enabled = !model.saving) {
-                Text("Continue without a key")
-            }
-            if (active && custom && !model.demo && !model.saving && url != null && addressError == null &&
-                !keyInAddress && keyIssue == null) {
-                Column(Modifier.fillMaxWidth().animateContentSize(tween(180)),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (active && custom && !model.demo && !model.saving && url != null && addressError == null &&
+                    !keyInAddress && keyIssue == null) {
                     ModelPicker(model.discovery, form, current, editedHere, editingAddress || editingKey) { id ->
                         edit {
                             if (this != form) return@edit this
@@ -217,10 +230,10 @@ internal fun Settings(model: DorsalModel, home: () -> Unit, pair: () -> Unit, de
                         }
                     }
                 }
-            }
-            Text("The provider receives your current chat or Forge request and tool definitions. Saved chats, blueprints and readings stay local. Saving replaces the previous provider key.",
-                fontSize = 14.sp, lineHeight = 20.sp, color = detail)
-        } else if (current.provider != Provider.OFFLINE) Text("Saving removes your ${current.provider.title} key.", color = detail)
+                Text("The provider receives your current chat or Forge request and tool definitions. Saved chats, blueprints and readings stay local. Saving replaces the previous provider key.",
+                    fontSize = 14.sp, lineHeight = 20.sp, color = detail)
+            } else if (current.provider != Provider.OFFLINE) Text("Saving removes your ${current.provider.title} key.", color = detail)
+        }
         if (model.demo) Text("Demo questions always run on device.", color = detail)
         if (model.settingsError.isNotEmpty()) Text(model.settingsError, color = MaterialTheme.colorScheme.error)
         val generating = model.forge.generating
@@ -240,7 +253,7 @@ internal fun Settings(model: DorsalModel, home: () -> Unit, pair: () -> Unit, de
         }
         Section("On this phone")
         Group {
-            Option(Glyph.History, "Chat history", "Up to 100 chats with 200 turns each. Demo chats disappear when you exit the demo.", action = history)
+            Option(Glyph.History, "Chat history", "Up to 100 saved chats with 200 turns each. Demo chats disappear when you exit the demo.", action = history)
             Option(Glyph.Save, "Updates", "Dorsal ${model.updates.currentVersion}", action = updates)
         }
         if (model.demo && model.messages.isNotEmpty()) FrostButton({ model.newChat(); home() }) { Text("New demo chat") }

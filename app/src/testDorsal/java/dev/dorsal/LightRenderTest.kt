@@ -152,6 +152,28 @@ class LightRenderTest {
         recordIfRequested("day")
     }
 
+    @Test fun maximumClockStepStaysSubtleAcrossBothGutters() {
+        start()
+        var peak = 0
+        for (phase in listOf(0L, 3_000L, 6_000L, 12_000L, 18_000L, 23_900L, 30_900L, 743_900L)) {
+            val before = frame(phase)
+            val after = frame(phase + LIGHT_MAX_STEP_MS)
+            for (x in listOf(4, 12, before.width - 12, before.width - 4)) {
+                for (y in 4 until before.height - 4 step 4) {
+                    val a = before.getPixel(x, y)
+                    val b = after.getPixel(x, y)
+                    for (shift in 0..16 step 8) {
+                        peak = maxOf(peak, abs((a ushr shift and 255) - (b ushr shift and 255)))
+                    }
+                }
+            }
+            before.recycle()
+            after.recycle()
+        }
+        println("Ambient color step $peak at $LIGHT_MAX_STEP_MS ms")
+        assertTrue("Unexpected RGB change of $peak", peak in 1..2)
+    }
+
     private fun compactMotion(width: Int, height: Int) {
         start()
         val labels = listOf("Chat", "History", "Forge", "Apps", "Settings")
@@ -328,5 +350,43 @@ class LightRenderTest {
         ui.waitForIdle()
         assertEquals(button, ui.onNodeWithText("Fixed").getUnclippedBoundsInRoot())
         assertEquals(before, compositions)
+    }
+
+    @Test fun ambientTicksAreSparseWithoutSlowingTheClockOrTabSelection() {
+        lateinit var clock: LongState
+        val model = ViewModelProvider(ui.activity)[DorsalModel::class.java]
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.setContent {
+                val info = object : WindowInfo by LocalWindowInfo.current {
+                    override val isWindowFocused = true
+                }
+                CompositionLocalProvider(LocalWindowInfo provides info) {
+                    clock = rememberLightClock()
+                    DorsalApp(model, clock)
+                }
+            }
+            ui.mainClock.advanceTimeBy(500)
+            ui.waitForIdle()
+            val initial = clock.longValue
+            val steps = mutableListOf<Long>()
+            var previous = initial
+            ui.onNodeWithContentDescription("Apps").performClick()
+            repeat(125) { index ->
+                ui.mainClock.advanceTimeByFrame()
+                val value = clock.longValue
+                if (value != previous) steps.add(value - previous)
+                previous = value
+                if (index == 17) {
+                    ui.onNodeWithContentDescription("Apps").assertIsSelected()
+                    ui.onNodeWithContentDescription("Search apps").assertIsDisplayed()
+                }
+            }
+            // 125 Compose clock frames are 2 seconds. A slower repaint rate must
+            // keep the 24/31 second paths running at their intended speed.
+            assertTrue("Ambient redraws in two seconds: $steps", steps.size in 10..14)
+            assertTrue(steps.all { it in 1..LIGHT_MAX_STEP_MS * 1_000_000L })
+            assertTrue("Elapsed ns: ${previous - initial}", previous - initial in 1_800_000_000L..2_200_000_000L)
+        } finally { ui.mainClock.autoAdvance = true }
     }
 }

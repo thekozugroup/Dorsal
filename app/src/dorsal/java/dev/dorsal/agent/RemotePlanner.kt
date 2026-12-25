@@ -110,14 +110,15 @@ internal class RemotePlanner(client: OkHttpClient? = null) {
 }
 
 private const val MAX_REPLY = 32_768L
-private const val PROMPT = "Select only the Flipper Zero checks this question asks for. " +
-    "Use summary alone for a general report. No arguments. For anything else, return no calls."
+private const val PROMPT = "You operate a Flipper Zero. Call the functions that fetch the requested information " +
+    "about this device. Each function takes {}. For several readings, make multiple calls. For a general report, " +
+    "call summary. For the installed version, call firmware. For a battery percentage, call battery. " +
+    "Never answer with text. Skip unrelated requests."
 
-private const val FORGE_PROMPT = "Draft exactly one blueprint using make_blueprint. Only support a named Samsung, LG " +
-    "or Sony TV remote, a QR code or a plain NFC note. Never invent a URL or note. Copy its content verbatim " +
-    "from the request. Choose a short English filename with letters, numbers and spaces only. For a remote, " +
-    "use all six buttons unless specified, with empty content. For cards use SAMSUNG as an ignored profile " +
-    "and an empty buttons array. Return no calls if the request is incomplete or unsupported."
+private const val FORGE_PROMPT = "Call make_blueprint exactly once with a title, type, profile, buttons and content. " +
+    "Use the exact enum values. For a TV remote use type REMOTE, the requested brand and buttons, and an empty " +
+    "string for content. For a QR code or plain NFC note copy the user's provided text exactly into content, " +
+    "use SAMSUNG and an empty buttons list. Do not write a text answer. Skip unsupported requests."
 
 private fun forgeFunction(): JSONObject {
     fun string() = JSONObject().put("type", "string")

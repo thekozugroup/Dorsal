@@ -44,6 +44,11 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
+// The largest step through either diffuse light stays below one 8-bit channel level.
+// Leave page changes, gestures and the dock on Compose's normal display-rate clock.
+internal const val LIGHT_DELAY_MS = 150L
+internal const val LIGHT_MAX_STEP_MS = 200L
+
 /** The two hues are sampled from the body and fin of the adaptive icon. */
 internal enum class Light(val color: Color, val periodMs: Long, val extent: Float) {
     AQUA(Color(0xff62d4ee), 24_000, 1f),
@@ -122,10 +127,12 @@ internal fun rememberLightClock(): LongState {
                 var last = -1L
                 while (isActive) {
                     val frame = withInfiniteAnimationFrameNanos { it }
-                    if (last >= 0) time.longValue += ((frame - last).coerceIn(0, 150_000_000) * speed).toLong()
+                    if (last >= 0) {
+                        val delta = (frame - last).coerceIn(0L, LIGHT_MAX_STEP_MS * 1_000_000L)
+                        time.longValue += (delta * speed).toLong()
+                    }
                     last = frame
-                    // Below 20 updates/s even on 120 Hz displays. No continuously running frame callback.
-                    delay(50)
+                    delay(LIGHT_DELAY_MS)
                 }
             }
         }

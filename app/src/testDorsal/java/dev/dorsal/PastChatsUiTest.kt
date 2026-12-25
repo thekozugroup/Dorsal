@@ -131,11 +131,18 @@ class PastChatsUiTest {
         awaitText(first)
         ui.onNodeWithText(second).assertIsDisplayed()
         ui.onAllNodesWithText("Temporary demo").assertCountEquals(2)
+        val temporary = "Demo chats disappear when you exit the demo."
+        val mixed = "This phone keeps up to 100 saved chats. $temporary"
+        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(mixed))
+        ui.onNodeWithText(mixed).assertIsDisplayed()
         ui.onNodeWithContentDescription("Search chats").performTextInput("charging")
         ui.waitUntil(10_000) {
             ui.onAllNodesWithText(second).fetchSemanticsNodes().isEmpty() &&
                 ui.onAllNodesWithText(first).fetchSemanticsNodes().isNotEmpty()
         }
+        awaitText(temporary)
+        ui.onNodeWithText(temporary).assertIsDisplayed()
+        ui.onNodeWithText(mixed).assertDoesNotExist()
         ui.onNodeWithText(first).performClick()
         awaitText("Continue chat")
         ui.onNodeWithText("Continue chat").performClick()
@@ -161,6 +168,7 @@ class PastChatsUiTest {
         }
         ui.onNodeWithContentDescription("History").performClick()
         awaitText(oldest)
+        ui.onNodeWithText("Saved on this phone · up to 100 chats").assertIsDisplayed()
         ui.onNodeWithText("Temporary demo").assertDoesNotExist()
         ui.onNodeWithText(first).assertDoesNotExist()
         ui.onNodeWithText(second).assertDoesNotExist()
