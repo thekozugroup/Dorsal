@@ -4,7 +4,7 @@ Use your Flipper Zero as the interface for an assistant that runs on your Androi
 
 **[Download Dorsal 0.7.5 for Android](https://raw.githubusercontent.com/thekozugroup/Dorsal/1c41b9a1eb62c209e3b856ce78b8cc6e2c53ada8/Dorsal-0.7.5.apk)** · Android 8.0 or later · [Release notes and checksum](https://github.com/thekozugroup/Dorsal/releases/tag/v0.7.5)
 
-**Using 0.7.4 or earlier?** Open the APK above and choose **Update** in Android. Keep Dorsal installed to preserve your chats, settings and blueprints. This is a one-time manual upgrade.
+**Using 0.7.4 or earlier?** Open the APK above and confirm the update in Android. Keep Dorsal installed to preserve your chats, settings and blueprints. This is a one-time manual upgrade.
 
 ![Dorsal chat, conversation history, Forge, Apps and Settings](docs/screens.png)
 

@@ -1,10 +1,10 @@
-# Dorsal 0.7.4 quality review
+# Dorsal 0.7.5 quality review
 
 ## Release checks
 
-**334/334 Dorsal project tests passed** in 40 suites, with no skips. The separate Vesper Device UI test and all 18 verification tool tests passed. Both editions passed Android lint with zero errors and four dependency update notices each. See the [journey review](docs/JOURNEYS.md), [Forge guide](docs/FORGE.md), [Momentum notes](docs/MOMENTUM.md) and [app catalog](docs/APPS.md).
+**344/344 Dorsal project tests passed** in 40 suites, with no skips. The separate Vesper Device UI test and all 20 verification tool tests passed. Both editions passed Android lint with zero errors and four dependency update notices each. See the [journey review](docs/JOURNEYS.md), [Forge guide](docs/FORGE.md), [Momentum notes](docs/MOMENTUM.md) and [app catalog](docs/APPS.md).
 
-The R8 release APK is 1,623,242 bytes. The package is `dev.dorsal`, version code 12, Android 8.0 or later. Android Build Tools 35.0.0 checked the manifest, launcher, non-debuggable flag, ZIP alignment, V2 and V3 signatures. The signing certificate's SHA-256 fingerprint is `4d6bf03d15eb28726c85125e0c0114843c93bb517d30d9aba474e534c572da54`. Dorsal 0.5.0 and 0.7.4 use the same signing identity and package. The only permission added since 0.5.0 is `REQUEST_INSTALL_PACKAGES`, used to open Android’s installer at the user’s request. Signing material stays outside the source.
+The R8 release APK is 1,623,242 bytes. The package is `dev.dorsal`, version code 13, Android 8.0 or later. Android Build Tools 35.0.0 checked the manifest, launcher, non-debuggable flag, ZIP alignment, V2 and V3 signatures. The signing certificate's SHA-256 fingerprint is `4d6bf03d15eb28726c85125e0c0114843c93bb517d30d9aba474e534c572da54`. Dorsal 0.5.0 and 0.7.5 use the same signing identity and package. The only permission added since 0.5.0 is `REQUEST_INSTALL_PACKAGES`, used to open Android’s installer at the user’s request. Signing material stays outside the source.
 
 ## What passed
 
@@ -14,7 +14,7 @@ The [reporting tool](tools/README.md) matches individual Gradle XML results to t
 | --- | ---: | ---: |
 | Design | 24/24 | 100% |
 | UX | 84/84 | 100% |
-| Capability | 153/153 | 100% |
+| Capability | 163/163 | 100% |
 | Bluetooth | 63/63 | 100% |
 | Performance engineering | 10/10 | 100% |
 
@@ -22,7 +22,7 @@ The [reporting tool](tools/README.md) matches individual Gradle XML results to t
 
 These are engineering judgments out of 100. The earlier column comes from the 0.5.0 review. The team kept points open where physical device testing or a hosted model account is still required. These estimates are separate from the pass rates above.
 
-| Area | 0.5.0 | 0.7.4 | Remaining evidence |
+| Area | 0.5.0 | 0.7.5 | Remaining evidence |
 | --- | ---: | ---: | --- |
 | Design | 97 | 99 | Vendor cutouts, contrast and keyboard behavior on physical screens |
 | User experience | 91 | 94 | TalkBack use, real pairing and locked-phone workflows with a Flipper |
@@ -35,6 +35,9 @@ Design and UX gained points for keeping the two setup actions reachable, retaini
 Performance assigns 24/25 to local processing, 19/20 to queueing and retention, 20/20 to request efficiency, 15/15 to deadlines and backoff and 0/20 to physical measurements. The request score reflects the exact call counts in the tested workflows. Reusing the same successful reply within one request preserves the result while avoiding redundant round trips. Software emulation cannot establish phone timing or energy use.
 
 ## What changed during review
+
+* **Repository downloads.** The app supports signed APKs at a fixed commit in the project’s GitHub repository. Ten new tests cover valid metadata, version handling, attachment precedence, an empty asset list, canonical file sizes, exact links, duplicate entries, malformed IDs, redirects and corrupted files. The link and hidden metadata have to agree. The client constructs its own URL from the commit and version and requires the SHA-256 digest. A failed attempt leaves the last verified file intact. The package, version and Android signer checks apply to both distribution formats.
+* **Release preparation.** The command-line checker now prints both release-note lines when supplied a full Git revision. Two tests cover valid output and invalid commit IDs.
 
 * **Finish entering a key.** The Android 8 touch test first reproduced the endpoint taking focus when the keyboard closed. Done now places focus on the provider notice, which remains on screen while results load. Checks cover Android 8 and 15, with and without an existing model ID. Both scenarios expect one lookup.
 * **Avoid early warnings.** A single letter in an unfinished key could make the address and model turn red. The two fields now wait until the key is complete to report a match. Save and model lookup are unavailable while either field contains the key. A pasted key in the wrong field is rejected immediately.
@@ -58,11 +61,69 @@ Performance assigns 24/25 to local processing, 19/20 to queueing and retention, 
 * **Device.** A lost bond no longer presents a stale Paired label. Queued display packets cannot resume after disposal. A cancelled Forge transfer can stop before directory creation. The app does not replay a missing acknowledgement. The request that reads battery, voltage, firmware, hardware and compatibility now uses three distinct RPCs in place of six. The same question repeated starts with fresh data. Failed readings, clock samples and pings are never cached.
 * **Assistant.** The word “current” in a time or firmware question used to trigger a separate power check. Every menu title and example now has a routing test. The cloud form accepts keyless local model paths and names containing spaces. A normalized Korean gateway path survives saving and reopening. A bad custom URL or model ID now gets a specific hint. The tests use synthetic inputs and check credential isolation.
 
+## Android 8 and 15 on the signed 0.7.5 release
+
+The Android package manager installed version 0.7.5, code 13, over 0.7.4, code 12, on both emulators. Each instance kept its original installation time. This was an in-place APK installation. Versions through 0.7.4 require a one-time manual upgrade to find APKs published on the downloads branch. Both versions check `thekozugroup/Dorsal`.
+
+[Android 8 and 15 screenshots](docs/android.png)
+
+### Idle drawing
+
+Both guests used the same motion settings as in 0.7.2. With Updates open, the sampler took a baseline and five readings four seconds apart. Elapsed time includes the cost of collecting the readings. The fresh frame count excludes earlier frames and flagged or incomplete records. The reported change uses Android’s total frame counter, without that filter.
+
+| Guest | 0.7.2 fresh frames | Time | 0.7.5 fresh frames | Time | 0.7.5 reported change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Android 8 | 131 | 22.1 s | 0 | 21.3 s | 0 |
+| Android 15 | 160 | 31.6 s | 0 | 24.0 s | 0 |
+
+### Navigating the five pages
+
+The test tapped Chat, History, Forge, Apps and Settings in order, twice on each emulator. Each tap used the emulator’s touchscreen events. The test collected completed frames between a pre-tap reading and a second reading requested one second after the gesture. The first pass also recorded a screenshot after each sample. Frame duration measures how long Android spent producing a frame. It does not capture the interval from touch to first visible response.
+
+| Guest | Pass | Frames | Median | p95 | Missed deadlines |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Android 8 | 1 | 68 | 109.50 ms | 701.14 ms | Unavailable |
+| Android 8 | 2 | 32 | 228.59 ms | 643.93 ms | Unavailable |
+| Android 15 | 1 | 45 | 356.92 ms | 1289.01 ms | 45/45 |
+| Android 15 | 2 | 49 | 292.30 ms | 911.78 ms | 49/49 |
+
+The AOSP guests ran with CPU emulation and software graphics, without KVM or a hardware GPU. Android 8 does not report per-frame deadlines.
+
+### Backgrounds and navigation
+
+Across five pages in each theme, all 11,950 sampled margin pixels matched the expected background color. The light theme uses `#ECF1F5` and the dark theme uses `#10151A`. The selected tab centered exactly on its target in all ten captures. With Android’s animation duration scale at zero, ten more taps reached the expected pages. The test restored the original scale on both emulators. In the separate animation render, all 336,000 sampled margin pixels across 200 frames stayed the same color as the tab indicator moved.
+
+The Updates page drew no new frames during either idle sample. During navigation, Android 15 missed 94 of 94 reported frame deadlines. A phone test is still needed to assess scrolling, launch time, transition smoothness and battery life.
+
+### Android 8 model discovery
+
+On the signed APK from the public repository, the tester edited a synthetic API key and tapped Done. Android closed the keyboard. Dorsal made one authenticated call to a loopback server and displayed a list of 2,048 models. Searching for `2044` narrowed the list to `catalog/Compact Model 2044`. Selecting it put the ID in the model field and closed the keyboard. No extra network requests came from typing, searching or selecting. The tester discarded the draft.
+
+### Upgrade and saved data
+
+The in-place upgrade retained the assistant settings. On Android 15, reopening the saved Living room remote restored the LG profile, the five selected buttons and the 455-byte preview.
+
+Android reported a launch time of 4.77 seconds on Android 8 and 13.82 seconds on Android 15. Both guests showed System UI delays. Android 15 also restarted system services during boot and showed a launcher delay. The Android 15 launch overlapped with a Gradle build. No Dorsal crash or application-not-responding event appeared in the inspected event logs.
+
+## Repository downloads and Android installer
+
+These checks used two separate paths.
+
+1. **Public release file.** The compiled 0.7.5 update client ran on a host JVM with the release notes as staged metadata and an earlier version number as input. It requested the [signed APK](https://raw.githubusercontent.com/thekozugroup/Dorsal/1c41b9a1eb62c209e3b856ce78b8cc6e2c53ada8/Dorsal-0.7.5.apk) anonymously from GitHub. GitHub returned HTTP 200. All 1,623,242 bytes matched the local release, with SHA-256 `f4f88130e954145be5748949ab14f68c8c18a8495387b83bf7d8e94997f0c733`. Repeating the check with 0.7.5 installed offered no update. The Android 8 and 15 production installs above used this public APK.
+2. **Interactive installer.** The test app, `dev.dorsal.updateqa`, used a separate signing identity. Both packages included the new updater. The first package reported version 0.7.4 to simulate an older installation. A loopback server supplied synthetic release metadata and a test-signed 0.7.5 package. The real 0.7.4 updater can only read release attachments.
+
+On each emulator, **Check for updates** found the new version. After downloading and verifying the file, Dorsal offered to open Android settings. The tester allowed installs for the test app, returned to Dorsal, tapped **Install** and accepted Android’s confirmation. The system button read **Install** on Android 8 and **Update** on Android 15. Android changed version code 12 to 13, kept the original installation time and advanced the update time. Reopening the app and checking again showed “No newer APK is available.” Each run made two metadata requests and one APK request without credentials. Neither inspected event log showed a crash or hang in the test app.
+
+[Android 8 and Android 15 installer screens](docs/installer.png)
+
+<details>
+<summary>Earlier releases, upgrades and installer exercises</summary>
+
 ## Android 8 and 15 on the signed 0.7.4 release
 
 The Android package manager installed version 0.7.4, code 12, over 0.7.3, code 11, on both emulators. Each instance kept its original installation time. This was an in-place APK installation. Versions through 0.7.2 require a manual upgrade. The Updates page in both 0.7.3 and 0.7.4 uses `thekozugroup/Dorsal`.
 
-[Android 8 and 15 screenshots](docs/android.png)
+[Android 8 and 15 screenshots](docs/android-074.png)
 
 ### Idle drawing
 
@@ -75,7 +136,7 @@ Both guests used the same motion settings as in 0.7.2. With Updates open, the sa
 
 ### Navigating the five pages
 
-The test tapped Chat, History, Forge, Apps and Settings in order, twice on each emulator. Each tap used the emulator’s touchscreen events. The test collected completed frames between a pre-tap reading and a second reading requested a second after the gesture. The first pass also recorded a screenshot after each sample. Frame duration measures how long Android spent producing a frame. It does not capture the interval from touch to first visible response.
+The test tapped Chat, History, Forge, Apps and Settings in order, twice on each emulator. Each tap used the emulator’s touchscreen events. The test collected completed frames between a pre-tap reading and a second reading requested one second after the gesture. The first pass also recorded a screenshot after each sample. Frame duration measures how long Android spent producing a frame. It does not capture the interval from touch to first visible response.
 
 | Guest | Pass | Frames | Median | p95 | Missed deadlines |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -100,9 +161,6 @@ The Android 8 trial repeated the two keyboard sequences that previously moved fo
 
 The signed upgrade preserved the provider settings on both emulators. On Android 15, opening the saved Living room remote restored the LG profile, the five selected buttons and the 455-byte preview. Android 15 reported a 7.70-second cold launch after ahead-of-time compilation. Neither emulator’s inspected event log showed a Dorsal crash or application-not-responding event.
 
-<details>
-<summary>Earlier releases, upgrades and installer exercises</summary>
-
 ## Android 8 and 15 on the signed 0.7.3 release
 
 The Android package manager installed version 0.7.3, code 11, over 0.7.2, code 10, on both emulators. Each instance kept its original installation time. This was an in-place APK installation. The earlier client expects lowercase release links, so the first upgrade needs to be opened manually. The new Updates page uses `thekozugroup/Dorsal`.
@@ -120,7 +178,7 @@ Both guests used the same motion settings as in 0.7.2. With Updates open, the sa
 
 ### Navigating the five pages
 
-The test tapped Chat, History, Forge, Apps and Settings in order, twice on each emulator. Each tap used the emulator’s touchscreen events. The test collected completed frames between a pre-tap reading and a second reading requested a second after the gesture. The first pass also recorded a screenshot after each sample. Frame duration measures how long Android spent producing a frame. It does not capture the interval from touch to first visible response.
+The test tapped Chat, History, Forge, Apps and Settings in order, twice on each emulator. Each tap used the emulator’s touchscreen events. The test collected completed frames between a pre-tap reading and a second reading requested one second after the gesture. The first pass also recorded a screenshot after each sample. Frame duration measures how long Android spent producing a frame. It does not capture the interval from touch to first visible response.
 
 | Guest | Pass | Frames | Median | p95 | Missed deadlines |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -252,7 +310,7 @@ The original instructions passed 3 of the first 15 checks on this model. Short i
 | ForgeStudioTest | 12 |
 | ForgeTransferTest | 10 |
 | GattHandshakeTest | 2 |
-| GitHubUpdatesTest | 14 |
+| GitHubUpdatesTest | 24 |
 | GroupLayoutTest | 4 |
 | HealthTest | 12 |
 | HistoryTest | 7 |
@@ -305,10 +363,10 @@ These are **host JVM measurements** using Corretto 17 with a 256 MiB heap. Each 
 
 | Operation | p50, µs | p95, µs |
 | --- | ---: | ---: |
-| Offline routing, two checks | 11.472 | 25.957 |
-| Forge, local TV blueprint | 8.710 | 11.272 |
-| Decode, three replies in 64 bytes | 1.348 | 1.762 |
-| Render, one 128 x 64 menu | 6.721 | 8.303 |
+| Offline routing, two checks | 15.682 | 101.369 |
+| Forge, local TV blueprint | 13.300 | 18.355 |
+| Decode, three replies in 64 bytes | 2.297 | 2.844 |
+| Render, one 128 x 64 menu | 6.086 | 7.862 |
 
 Offline routing used stub callbacks for two checks. Forge parsed a short request and compiled a three-button LG remote. The decoder processed three coalesced replies. Rendering produced one 128 × 64 menu buffer. These figures exclude Bluetooth, Android UI drawing, cloud requests and real device execution. To repeat the workloads, run `./gradlew :app:testDorsalDebugUnitTest --tests dev.dorsal.LocalTimingTest --rerun-tasks` and inspect the LocalTiming lines in the JUnit XML.
 
