@@ -86,6 +86,47 @@ class PrivateEndpointTest {
         assertEquals("application/json", request.getHeader("Accept"))
     }
 
+    @Test fun httpDiscoveryAndChatRequireVpnAndKeepTheSameOrigin() = runBlocking {
+        server.start(loopback, 0)
+        val base = "http://studio-box/v1"
+        val vpn = PrivateNetwork { VpnRoute(resolver, SocketFactory.getDefault(), null) }
+        assertTrue(ModelDiscovery(plain).fetch(base, key).hint.orEmpty().contains("Tailscale"))
+        assertTrue(ModelDiscovery(plain, vpn).fetch(base, key).ids.isEmpty()) // non-tailnet DNS
+        assertEquals(0, server.requestCount)
+
+        val tail = InetAddress.getByName("100.70.1.2")
+        val route = VpnRoute(object : Dns {
+            override fun lookup(hostname: String) = if (hostname == "studio-box.lab.ts.net")
+                listOf(loopback, tail) else emptyList()
+        }, SocketFactory.getDefault(), "lab.ts.net")
+        val network = PrivateNetwork { route }
+        val routed = base.toHttpUrl().route(network).client(plain, null)
+        assertEquals(listOf(tail), routed.dns.lookup("studio-box"))
+        // Redirect only the fixture transport; verify both original requests first.
+        val origins = mutableListOf<String>()
+        val client = plain.newBuilder().addInterceptor { chain ->
+            val req = chain.request()
+            origins += req.url.toString().substringBefore("/v1")
+            chain.proceed(req.newBuilder().url("http://127.0.0.1:${server.port}${req.url.encodedPath}").build())
+        }.build()
+        val fixture = PrivateNetwork { VpnRoute(object : Dns {
+            override fun lookup(hostname: String) = error("Expected numeric fixture URL")
+        }, SocketFactory.getDefault(), null) }
+        server.enqueue(MockResponse().setBody(catalog))
+        val models = ModelDiscovery(client, fixture).fetch(base, "")
+        assertEquals(listOf("small-model"), models.ids)
+        val lookup = server.takeRequest()
+        assertEquals("/v1/models", lookup.path)
+        assertNull(lookup.getHeader("Authorization"))
+        server.enqueue(MockResponse().setBody("""{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"one","type":"function","function":{"name":"battery","arguments":"{}"}}]}}]}"""))
+        val settings = AgentSettings(Provider.CUSTOM, models.ids.single(), key, base)
+        assertEquals(listOf(Task.BATTERY), RemotePlanner(client, fixture).select("Battery?", settings))
+        val chat = server.takeRequest()
+        assertEquals("/v1/chat/completions", chat.path)
+        assertEquals("Bearer $key", chat.getHeader("Authorization"))
+        assertEquals(List(2) { "http://studio-box" }, origins)
+    }
+
     @Test fun onlyUniqueVpnSearchSuffixCanSupplyASuggestion() {
         val url = "https://local-box/v1".toHttpUrl()
         for (domains in listOf(null, "example.com", "ts.net", "fake.ts.net.bad", "peer.vpn.ts.net",

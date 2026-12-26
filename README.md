@@ -2,9 +2,9 @@
 
 Use your Flipper Zero as the interface for an assistant that runs on your Android phone. Choose a task with the physical buttons and read the result on the Flipper’s display. You can also ask a question on your phone and pin a set of checks to the hardware menu.
 
-**[Download Dorsal 0.7.6 for Android](https://raw.githubusercontent.com/thekozugroup/Dorsal/72bacfba19270bb31709e09ae8a418403bb82353/Dorsal-0.7.6.apk)** · Android 8.0 or later · [Release notes and checksum](https://github.com/thekozugroup/Dorsal/releases/tag/v0.7.6)
+**[Download Dorsal 0.7.7 for Android](https://github.com/thekozugroup/Dorsal/releases/download/v0.7.7/Dorsal-0.7.7.apk)** · Android 8.0 or later · [Release notes and checksum](https://github.com/thekozugroup/Dorsal/releases/tag/v0.7.7)
 
-**Already using 0.7.5?** Open **Settings → On this phone → Updates → Check for updates**. For 0.7.4 or earlier, open the APK above and choose **Update** in Android. Keep Dorsal installed to preserve your chats, settings and blueprints.
+**Moving from 0.7.6 or earlier?** The signing key changed. Android cannot install 0.7.7 over an older release. Copy anything you need before uninstalling: uninstalling deletes local chats, settings and blueprints. Then install the APK above.
 
 ![Dorsal chat, conversation history, Forge, Apps and Settings](docs/screens.png)
 
@@ -34,7 +34,7 @@ The frosted dock has five icons. Each has a spoken label and a selected state. T
 
 ## Updating Dorsal
 
-Starting with 0.7.5, Dorsal can get updates from a GitHub release attachment or a verified link to the APK in the same repository. For an earlier version, install the APK linked above once.
+Use the in-app updater for future releases signed with the 0.7.7 key. Older installations cannot make this transition through the updater.
 
 Open **Settings → On this phone → Updates**. Choose **Check for updates** to ask [thekozugroup/Dorsal](https://github.com/thekozugroup/Dorsal) for its latest stable GitHub release. If a newer APK is available, review the notes and tap **Download**. You can cancel a check or download. Dorsal makes no scheduled update requests. Checking and downloading use GitHub directly and never use your model provider or its API key.
 
@@ -81,7 +81,7 @@ Selecting a provider starts a draft. Until you save it, Chat and Forge keep usin
 
 ### Find models on a custom server
 
-**Using Tailscale?** Connect Tailscale on the phone, then paste the working HTTPS address into **Settings → Custom**. A base ending in `/v1`, the model list at `/v1/models` and the full `/v1/chat/completions` endpoint all work. Tap **Refresh models**. If the server has no list, enter the exact **Model ID** and tap **Save** at the top. See [private servers](docs/PRIVATE_SERVERS.md) for MagicDNS, TLS and how to verify a certificate.
+**Using Tailscale?** Connect Tailscale on the phone, then paste the working HTTPS or tailnet HTTP address (for example, `http://studio-box/v1`) into **Settings → Custom**. A base ending in `/v1`, the model list at `/v1/models` and the full `/v1/chat/completions` endpoint all work. Tap **Next** for automatic discovery or **Refresh models** to retry. If the server has no list, enter the exact **Model ID** and tap **Save** at the top. See [private servers](docs/PRIVATE_SERVERS.md) for MagicDNS, TLS and how to verify a certificate.
 
 In **Settings → Custom**, enter the API endpoint and tap **Next**. If the server needs a key, enter it and tap **Done**. Done closes the keyboard. Once editing finishes, Dorsal requests the server’s `models` list. Choose **Browse models**, search locally and select a model. If you already know the exact ID, typing in **Model ID** cancels a pending automatic lookup. Model listings can include models that do not support tool calls. Use **Refresh models** to fetch a new list. Dorsal skips discovery in the demo. Listing models does not send chat messages.
 
@@ -93,7 +93,7 @@ Dorsal reads up to 1 MiB of model metadata and shows the first 2,048 unique, usa
 
 **Custom** supports the [Chat Completions](https://platform.openai.com/docs/api-reference/chat/create) and [Responses](https://platform.openai.com/docs/api-reference/responses/create) formats. An origin such as `https://example.org` gets `/v1/chat/completions`. A base such as `https://example.org/gateway/v1` gets `/chat/completions`. For an exact endpoint, include the full path ending in `/chat/completions` or `/responses`.
 
-Use HTTPS except for a trusted server on this phone. For example, `http://localhost:11434/v1` uses `127.0.0.1` directly. Custom keys use Bearer authentication, with an `api-key` header for Azure OpenAI hosts ending in `.openai.azure.com`. Dorsal keeps the optional `api-version` query parameter during model discovery. An Azure deployment URL uses the resource’s `/openai/models` list. If your deployment has a different name, enter it manually. Discovery accepts a single redirect from `/models` to `/models/` on the same server with the same query. Other redirects, URL credentials, arbitrary query parameters or headers, and streaming-only servers are unsupported.
+Prefer HTTPS. HTTP is available over a trusted Tailscale VPN or on this phone. For example, `http://localhost:11434/v1` uses `127.0.0.1` directly. Custom keys use Bearer authentication, with an `api-key` header for Azure OpenAI hosts ending in `.openai.azure.com`. Dorsal keeps the optional `api-version` query parameter during model discovery. An Azure deployment URL uses the resource’s `/openai/models` list. If your deployment has a different name, enter it manually. Discovery accepts a single redirect from `/models` to `/models/` on the same server with the same query. Other redirects, URL credentials, arbitrary query parameters or headers, and streaming-only servers are unsupported.
 
 For device questions in cloud mode Dorsal sends the current question with routing instructions, ten check definitions and model settings in one request. If a small model returns just one of two explicitly requested checks, the phone can add the missing reading. If the model selects nothing, the phone can recognize a single direct reading, such as the installed firmware version or the response time over USB. The phone validates the whole reply before completing a plan, executes the checks in sequence and formats results locally. It can fall back to offline routing on provider errors. Forge prompts use one separate blueprint function. Menu choices, manual templates, app launches, explicit local commands and pinned checks run directly on the phone.
 

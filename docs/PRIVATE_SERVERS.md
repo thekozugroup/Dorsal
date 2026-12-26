@@ -3,7 +3,7 @@
 ## Start with the address that works on your phone
 
 1. Connect Tailscale. Confirm the phone and model server are online. If you use app-based split tunneling, include Dorsal in the VPN.
-2. On the same phone, open the server’s HTTPS model list in a browser. For example, use `https://studio-box.example-tailnet.ts.net:8080/v1/models`. Replace the name, port and prefix with the values for your server. A JSON response is useful. An HTML login page usually means you have the web interface.
+2. On the same phone, open the server’s model list in a browser. For example, use `https://studio-box.example-tailnet.ts.net:8080/v1/models`. Replace the name, port and prefix with the values for your server. A JSON response is useful. An HTML login page usually means you have the web interface.
 3. In Dorsal, leave demo mode. Open **Settings → Assistant → Custom**. Paste the model list URL, API base or full inference URL. Dorsal shows where requests will go. Use the server’s exact model ID if you have it. Leave the API key empty when the server uses no key.
 4. Tap **Next** from the address field or **Done** after entering the key. **Refresh models** starts a new lookup. Tap **Browse models**, search and choose an ID. If the server has no listing API, enter the ID manually.
 5. Tap **Save** in the heading or **Save settings** below the form. With large text the top button is a checkmark. This saves the configuration even if the server is offline. Choose a model that supports OpenAI function calls.
@@ -18,6 +18,12 @@ A typed model ID bypasses the need for a list. It cannot correct a network, auth
 If discovery is taking too long, tap the stop icon beside **Looking for models**. Your model ID stays in place. **Refresh models** starts over. On private and loopback servers, Dorsal allows up to 30 seconds for the catalog and 65 seconds for a model call, including time to load weights. The connection timeout stays at 10 seconds. The stop button in chat and **Cancel** in Forge can end a request early.
 
 ![A private certificate prompt and manual model entry when a test server has no models](private.png)
+
+## HTTP over Tailscale
+
+For a model server listening on port 80, try `http://studio-box/v1/models` in the phone browser. In **Custom**, enter `http://studio-box/v1` and tap **Next** to discover models. Replace `studio-box` with your MagicDNS name. If the server listens on another port, include it, for example `http://studio-box:8080/v1`. Dorsal never downgrades HTTPS automatically.
+
+HTTP itself does not encrypt prompts or keys. Use a trusted VPN: Dorsal checks for an active Android VPN, not which app provides it. Outside phone loopback, HTTP requires a short machine name, a `.ts.net` name or a Tailscale IP. Only addresses in `100.64.0.0/10` or `fd7a:115c:a1e0::/48` are eligible. DNS and sockets use the VPN without a direct network fallback. Use HTTPS for other hosts.
 
 ## Check that the model can use a tool
 
@@ -49,7 +55,7 @@ Certificate review is available for a single-label machine name, a `.ts.net` hos
 | --- | --- |
 | Server name not found | Check MagicDNS and the VPN on this phone. Use the full DNS name. If Tailscale reconnected, tap the circular refresh arrow. Dorsal checks the current VPN again and keeps the saved ID. |
 | Connection refused or timed out | Check the port, server listener, Tailscale access and the device’s connectivity. Retry after changing Wi-Fi or cellular networks. |
-| HTTPS error with no certificate to review | Check the public-facing protocol and use the full DNS name. For an HTTP-only model service, configure an HTTPS front end such as [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) and use the HTTPS address it provides. Plain HTTP in Dorsal is limited to a server on this phone. |
+| HTTPS error with no certificate to review | Check the public-facing protocol and use the full DNS name. For an HTTP-only model service, configure an HTTPS front end such as [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) and use the HTTPS address it provides. Alternatively, use HTTP over Tailscale as described above. |
 | API key requested | Enter a provider key in the key field. Keep it out of the URL and model ID. |
 | HTML, no list or empty list | Check the API path. Load a model on the server, try again or type the model ID. |
 | Listed model cannot answer a request | Check that its API supports the selected Chat Completions or Responses format, non-streaming replies and function calls. |

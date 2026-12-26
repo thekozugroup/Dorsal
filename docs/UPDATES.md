@@ -2,11 +2,11 @@
 
 Dorsal is distributed as a signed APK. The **Updates** page reads [the latest release](https://github.com/thekozugroup/Dorsal/releases/latest) only after the user chooses to check. It does not download an update until the user asks.
 
-## First upgrade from 0.7.4 or earlier
+## Moving from 0.7.6 or earlier to 0.7.7
 
-Open the Android download link in the [latest release notes](https://github.com/thekozugroup/Dorsal/releases/latest). Open the downloaded APK and confirm the update in Android. Keep the previous version installed to preserve your chats, settings and blueprints.
+The signing key changed at 0.7.7. Android and Dorsal reject an in-place update across this boundary. Copy any chats, settings and blueprints you need before uninstalling the old app. Uninstalling clears its local data. Then install the signed APK from the [release](https://github.com/thekozugroup/Dorsal/releases/tag/v0.7.7). Future releases must use the new key to update in place.
 
-Earlier versions cannot find a download linked in the release notes. After this one-time manual upgrade, use **Settings → Updates → Check for updates**. Version 0.7.5 supports both release attachments and APKs linked to a specific commit in the Dorsal repository.
+Signing certificate SHA-256: `9ea33da74e2a07073ef45f0f10d6be90cea376bda8dcf69565e21739b8be3ba2`.
 
 ## Publishing a compatible release
 

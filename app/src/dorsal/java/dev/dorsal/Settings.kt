@@ -44,7 +44,7 @@ internal val DorsalModel.assistantNotice: String?
         val destination = when {
             demo -> "Demo runs on device"
             saved.provider == Provider.OFFLINE -> "Still on device"
-            saved.provider == Provider.CUSTOM -> if (saved.endpoint.startsWith("http://"))
+            saved.provider == Provider.CUSTOM -> if (saved.endpoint.startsWith("http://127.0.0.1"))
                 "Using saved local server" else "Using saved custom server"
             else -> "Still using ${saved.provider.title}"
         }
@@ -275,9 +275,11 @@ internal fun Settings(model: DorsalModel, home: () -> Unit, pair: () -> Unit, de
                     placeholder = { Text("https://example.com/v1") },
                     supportingText = { Text(addressError ?: when {
                         showAddressWarning -> KEY_IN_ADDRESS
-                        address.isBlank() -> "HTTPS or http://localhost on this phone"
-                        url == null -> "Enter an HTTPS address without credentials. Only api-version is allowed in the query."
+                        address.isBlank() -> "HTTPS, or HTTP on Tailscale or localhost"
+                        url == null -> "Enter an HTTPS address or use HTTP with a Tailscale name, IP or localhost. No credentials; only api-version in the query."
                         keyInAddress -> "API base URL or full endpoint"
+                        url.startsWith("http://") && !url.startsWith("http://127.0.0.1") ->
+                            "Requests go to $url\nHTTP relies on Tailscale to protect your key and prompts."
                         else -> "Requests go to $url"
                     }) },
                     isError = addressError != null || (address.isNotBlank() && (url == null || showAddressWarning)),

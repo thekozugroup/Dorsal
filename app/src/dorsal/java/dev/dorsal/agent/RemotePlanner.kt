@@ -79,7 +79,7 @@ internal class RemotePlanner(client: OkHttpClient? = null, private val network: 
             Provider.OPENROUTER -> "https://openrouter.ai/api/v1/chat/completions"
             Provider.OPENAI -> "https://api.openai.com/v1/chat/completions"
             Provider.CUSTOM -> customUrl(settings.endpoint)
-                ?: throw PlanningFailure("Check the HTTPS endpoint in Settings.")
+                ?: throw PlanningFailure("Check the API endpoint in Settings.")
             Provider.DEEPSEEK -> "https://api.deepseek.com/chat/completions"
             Provider.OFFLINE -> error("No remote planner for offline mode")
         }

@@ -9,7 +9,7 @@ private val pathText = Regex("""[ -~\p{L}\p{M}\p{N}]*""")
 
 /**
  * Accept an origin, a gateway API base or a complete Chat Completions / Responses URL.
- * Plain HTTP stays on the phone. Map the exact localhost alias to numeric loopback
+ * HTTP requires loopback or a tailnet route. Map the exact localhost alias to numeric loopback
  * before showing or using the address, avoiding DNS and proxy routing.
  */
 internal fun customUrl(value: String): String? {
@@ -18,7 +18,7 @@ internal fun customUrl(value: String): String? {
     val uri = try { URI(input) } catch (_: URISyntaxException) { return null }
     val loopback = uri.scheme.equals("http", ignoreCase = true) &&
         (uri.host == "127.0.0.1" || uri.host.equals("localhost", ignoreCase = true))
-    if ((!loopback && !uri.scheme.equals("https", ignoreCase = true)) || uri.host.isNullOrBlank() ||
+    if (uri.host.isNullOrBlank() ||
         uri.rawAuthority.endsWith(':') || uri.rawUserInfo != null ||
         uri.rawQuery?.matches(Regex("api-version=[a-zA-Z0-9.-]{1,40}")) == false || uri.rawFragment != null) return null
 
@@ -28,6 +28,7 @@ internal fun customUrl(value: String): String? {
     val decoded = uri.path.orEmpty()
     if (!pathText.matches(decoded) || "//" in decoded || decoded.split('/').any { it == "." || it == ".." }) return null
     val endpoint = input.toHttpUrlOrNull() ?: return null
+    if (!endpoint.isHttps && !loopback && !endpoint.isPrivateEndpoint) return null
     val base = decoded.trimEnd('/')
     val path = when {
         base.isEmpty() -> "/v1/chat/completions"

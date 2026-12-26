@@ -50,6 +50,8 @@ internal val HttpUrl.isPrivateEndpoint: Boolean
 internal val HttpUrl.canVerifyLeaf: Boolean
     get() = isHttps && (isPrivateEndpoint || host == "127.0.0.1" || host == "localhost")
 
+private class TailnetRequired : IOException()
+
 internal class EndpointRoute(
     private val target: HttpUrl,
     private val vpn: VpnRoute?,
@@ -63,17 +65,21 @@ internal class EndpointRoute(
         if (target.isHttps && !target.canVerifyLeaf) return base
         // A phone or private GPU may need to load model weights on first use.
         // Allow more time for its response, but keep the short connect timeout
-        // and a finite deadline. Plain HTTP is already restricted to loopback.
+        // and a finite deadline.
         val seconds = if (inference) 60L else 25L
         val builder = base.newBuilder().proxy(Proxy.NO_PROXY)
             .readTimeout(seconds, TimeUnit.SECONDS)
             .callTimeout(seconds + 5, TimeUnit.SECONDS)
-        if (!target.isHttps) return builder.build()
+        if (!target.isHttps && target.host != "127.0.0.1" && vpn == null) throw TailnetRequired()
         if (vpn != null) {
             builder.socketFactory(vpn.sockets)
             builder.dns(object : Dns {
                 private fun resolve(hostname: String) = try {
-                    vpn.resolver.lookup(hostname).ifEmpty { throw UnknownHostException() }
+                    val addresses = vpn.resolver.lookup(hostname)
+                    // VPN DNS can also return public or LAN addresses. Never send
+                    // HTTP credentials there, even when a short name resolves.
+                    (if (target.isHttps) addresses else addresses.filter { it.hostAddress?.tailnetAddress() == true })
+                        .ifEmpty { throw UnknownHostException() }
                 } catch (e: RuntimeException) {
                     // A withdrawn or restricted Android Network can fail inside
                     // OkHttp's worker. Dns must report failures as IOExceptions.
@@ -96,7 +102,7 @@ internal class EndpointRoute(
 
 internal fun HttpUrl.route(network: PrivateNetwork?): EndpointRoute {
     val vpn = try {
-        if (isPrivateEndpoint && isHttps) network?.current() else null
+        if (isPrivateEndpoint) network?.current() else null
     } catch (e: RuntimeException) {
         if (e is java.util.concurrent.CancellationException) throw e
         // A VPN switch can invalidate the active network between the handle
@@ -115,6 +121,7 @@ internal fun IOException.invalidCertificate(): Boolean =
 internal fun IOException.endpointHint(privateHost: Boolean, pinned: Boolean, lookup: Boolean = true): String {
     val vpn = if (privateHost) " Check Tailscale and the server port." else " Check the server and port."
     return when {
+        this is TailnetRequired -> "Connect Tailscale and include Dorsal in the VPN to use HTTP."
         invalidCertificate() && pinned ->
             "The saved certificate changed or expired. Check with the server owner before forgetting it in Settings."
         invalidCertificate() && privateHost ->
