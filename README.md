@@ -2,9 +2,9 @@
 
 Use your Flipper Zero as the interface for an assistant that runs on your Android phone. Choose a task with the physical buttons and read the result on the Flipper’s display. You can also ask a question on your phone and pin a set of checks to the hardware menu.
 
-**[Download Dorsal 0.7.7 for Android](https://github.com/thekozugroup/Dorsal/releases/download/v0.7.7/Dorsal-0.7.7.apk)** · Android 8.0 or later · [Release notes and checksum](https://github.com/thekozugroup/Dorsal/releases/tag/v0.7.7)
+**[Download Dorsal 0.7.8 for Android](https://github.com/thekozugroup/Dorsal/releases/download/v0.7.8/Dorsal-0.7.8.apk)** · Android 8.0 or later · [Release notes and checksum](https://github.com/thekozugroup/Dorsal/releases/tag/v0.7.8)
 
-**Moving from 0.7.6 or earlier?** The signing key changed. Android cannot install 0.7.7 over an older release. Copy anything you need before uninstalling: uninstalling deletes local chats, settings and blueprints. Then install the APK above.
+**Updating from 0.7.7?** Install the APK directly over your current version. **Moving from 0.7.6 or earlier?** The signing key changed. Copy anything you need before uninstalling: uninstalling deletes local chats, settings and blueprints. Then install the APK above.
 
 ![Dorsal chat, conversation history, Forge, Apps and Settings](docs/screens.png)
 
