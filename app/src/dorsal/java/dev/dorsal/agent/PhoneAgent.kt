@@ -62,6 +62,11 @@ class PhoneAgent internal constructor(private val planner: RemotePlanner) {
         val text = question.trim()
         if (text.isEmpty()) return HELP
         if (text.length > 1_000) return "Please shorten your question to 1,000 characters."
+        // Capability questions need neither a provider nor a device reading.
+        when (normalizedCommand(text)) {
+            "help", "what can you do", "what can you do for me", "what can i ask",
+            "what can i ask you", "what are your capabilities", "how can you help" -> return HELP
+        }
 
         var notice = ""
         val shortcut = localShortcut(text)

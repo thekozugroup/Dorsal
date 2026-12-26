@@ -159,7 +159,8 @@ private fun payload(text: String, model: String, provider: Provider, responses: 
         .put(JSONObject().put("role", "user").put("content", text))
     val body = JSONObject().put("model", model).put("messages", messages)
         .put("tools", tools).put("stream", false)
-        .put(if (openAI) "max_completion_tokens" else "max_tokens", 512)
+        // Local reasoning models count thinking tokens against the tool-call budget.
+        .put(if (openAI) "max_completion_tokens" else "max_tokens", if (provider == Provider.CUSTOM) 2048 else 512)
     when (provider) {
         Provider.OPENROUTER -> body.put("provider", JSONObject().put("require_parameters", true))
         Provider.DEEPSEEK -> body.put("thinking", JSONObject().put("type", "disabled"))
@@ -213,6 +214,10 @@ private fun decode(reply: String, responses: Boolean): List<JSONObject> {
     val message = choice.getJSONObject("message")
     if (message.opt("role") != "assistant") invalidReply()
     val finish = choice.opt("finish_reason")
+    if (finish == "length") throw PlanningFailure(
+        "The model reached its token limit. No checks ran. Try asking for one check at a time.",
+        canUseLocal = false
+    )
     if (finish == "stop" && message.isNull("tool_calls")) return emptyList()
     val calls = message.getJSONArray("tool_calls")
     if (finish == "stop" && calls.length() == 0) return emptyList()

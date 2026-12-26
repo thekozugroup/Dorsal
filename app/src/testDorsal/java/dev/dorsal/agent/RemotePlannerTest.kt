@@ -51,6 +51,26 @@ class RemotePlannerTest {
         return "Local reading $task"
     }
 
+    @Test fun capabilitiesAreLocalEvenWithARemoteModel() = runBlocking {
+        server.enqueue(MockResponse().setBody(reply(call("summary"))))
+        for (question in listOf("What can you do?", " HELP! ", "What can I ask you?")) {
+            assertTrue(agent.ask(question, settings, ::read).contains("Ask about battery"))
+        }
+        assertEquals(0, server.requestCount)
+        assertTrue(reads.isEmpty())
+    }
+
+    @Test fun exhaustedReasoningBudgetNeverExecutesPartialTools() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"","reasoning":"private"}}]}"""))
+        server.enqueue(MockResponse().setBody(reply(call("battery"), finish = "length")))
+        repeat(2) {
+            val answer = agent.ask("Battery?", settings, ::read)
+            assertTrue(answer.contains("token limit"))
+            assertFalse(answer.contains("private"))
+            assertTrue(reads.isEmpty())
+        }
+    }
+
     @Test fun openRouterReceivesOnlyTheQuestionAndTenReadOnlySchemas() = runBlocking {
         server.enqueue(MockResponse().setBody(reply(call("clock"), call("link"), call("clock", "c2"))))
         val result = agent.ask("Time and ping?", settings, ::read)
@@ -145,7 +165,7 @@ class RemotePlannerTest {
             assertEquals(if (config.key.isEmpty()) null else "Bearer custom-key", request.getHeader("Authorization"))
             val body = JSONObject(request.body.readUtf8())
             assertEquals(custom.model, body.getString("model"))
-            assertEquals(512, body.getInt("max_tokens"))
+            assertEquals(2048, body.getInt("max_tokens"))
             for (option in listOf("provider", "thinking", "max_completion_tokens")) assertFalse(body.has(option))
             assertFalse(body.toString().contains("custom-key"))
         }
