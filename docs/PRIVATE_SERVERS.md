@@ -6,7 +6,7 @@
 2. On the same phone, open the server’s HTTPS model list in a browser. For example, use `https://studio-box.example-tailnet.ts.net:8080/v1/models`. Replace the name, port and prefix with the values for your server. A JSON response is useful. An HTML login page usually means you have the web interface.
 3. In Dorsal, leave demo mode. Open **Settings → Assistant → Custom**. Paste the model list URL, API base or full inference URL. Dorsal shows where requests will go. Use the server’s exact model ID if you have it. Leave the API key empty when the server uses no key.
 4. Tap **Next** from the address field or **Done** after entering the key. **Refresh models** starts a new lookup. Tap **Browse models**, search and choose an ID. If the server has no listing API, enter the ID manually.
-5. Tap **Save** in the heading or **Save settings** below the form. On large text settings the top button is a checkmark. This saves the configuration even if the server is offline. To test inference, make a QR code in Forge and check the result and any fallback message. Choose a model that supports OpenAI function calls.
+5. Tap **Save** in the heading or **Save settings** below the form. With large text the top button is a checkmark. This saves the configuration even if the server is offline. Choose a model that supports OpenAI function calls.
 
 | Pasted path | Model list | Inference |
 | --- | --- | --- |
@@ -18,6 +18,17 @@ A typed model ID bypasses the need for a list. It cannot correct a network, auth
 If discovery is taking too long, tap the stop icon beside **Looking for models**. Your model ID stays in place. **Refresh models** starts over. On private and loopback servers, Dorsal allows up to 30 seconds for the catalog and 65 seconds for a model call, including time to load weights. The connection timeout stays at 10 seconds. The stop button in chat and **Cancel** in Forge can end a request early.
 
 ![A private certificate prompt and manual model entry when a test server has no models](private.png)
+
+## Check that the model can use a tool
+
+Model discovery checks the list of available IDs. To test a real model call without connecting a Flipper, open the hammer tab. The templates run offline, so use the request field at the top.
+
+1. Under **What would you like to make?** type “Make an LG TV remote named Lounge with only the Power button.”
+2. Confirm that the field says **Sends this request to Custom**. If it shows a different provider, save your Custom settings and exit demo mode.
+3. Tap the arrow. Look for **Drafting with Custom…** and then a blueprint with LG and Power selected. Scroll down and expand **File preview** to check the contents. Nothing is sent to the Flipper.
+4. If you see **Prepared on this phone**, the phone created the file locally. The accompanying message describes the provider problem. If you administer the server, its request log can confirm which inference route answered. Avoid logging keys or prompt contents.
+
+![A request in Forge, the model call in progress and the file preview on Android 15](private-forge.png)
 
 ## Names and certificates
 
@@ -36,7 +47,7 @@ Certificate review is available for a single-label machine name, a `.ts.net` hos
 
 | What you see | What to try |
 | --- | --- |
-| Server name not found | Check MagicDNS and the VPN on this phone. Use the full DNS name. |
+| Server name not found | Check MagicDNS and the VPN on this phone. Use the full DNS name. If Tailscale reconnected, tap the circular refresh arrow. Dorsal checks the current VPN again and keeps the saved ID. |
 | Connection refused or timed out | Check the port, server listener, Tailscale access and the device’s connectivity. Retry after changing Wi-Fi or cellular networks. |
 | HTTPS error with no certificate to review | Check the public-facing protocol and use the full DNS name. For an HTTP-only model service, configure an HTTPS front end such as [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) and use the HTTPS address it provides. Plain HTTP in Dorsal is limited to a server on this phone. |
 | API key requested | Enter a provider key in the key field. Keep it out of the URL and model ID. |

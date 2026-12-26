@@ -29,6 +29,7 @@ Transfers check space, avoid existing filenames, then verify the written length 
 * **No device** — Check host mode and swap in a known data cable. Remove any hub with additional serial devices. Leave the Flipper in its usual serial mode.
 * **Permission denied** — Tap **Try USB again**. If the system prompt does not appear, unplug and reconnect. Clearing Bluetooth pairing has no effect on USB access.
 * **Cannot open** — Close the other client using this serial port. On custom firmware, verify that the standard serial console and RPC service are available. Return to the home screen, then reconnect.
+* **Connection failed in Forge** — Choose **Back to setup** to return to your unsent blueprint. **Save blueprint** keeps the editable copy on this phone. You can reconnect from the same page and send it later.
 * **Unplugged during a transfer** — Check the target file on the SD card. An interrupted transfer might leave a partial or complete file. Dorsal clears live readings, exits display mode and waits for an explicit reconnect. It never automatically resends an interrupted write.
 * **Earlier chat opens read-only** — USB and Bluetooth supply different identifiers. Dorsal keeps both histories readable but matches an active conversation to the connection that created it. A changed USB serial, including some firmware renames, can change this match. When no usable serial exists, a fresh identifier is used for the attachment.
 

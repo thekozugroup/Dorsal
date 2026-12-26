@@ -12,7 +12,9 @@ Tap the hammer in the center of the navigation bar. A blueprint is an editable v
 | Make a QR code for https://example.org/visit | Scan the preview with another phone | [QRCode](CARDS.md) |
 | Create an NFC note that says Meet at the west entrance | Check the spelling and byte count | [NFC](CARDS.md) |
 
-You can also start with a template. Choose a brand and buttons or enter the message directly. **File preview** shows the exact destination, byte count and generated file. Use a unique name up to 30 characters long. Start with a letter or digit. The extension comes from the template.
+You can also start with a template. Choose a brand and buttons or enter the message directly. Tap **File preview** and scroll down to see the destination, byte count and generated file. Use a unique name up to 30 characters long. Start with a letter or digit. The extension comes from the template.
+
+Templates run directly on your phone. To check a server, [type a Forge request](PRIVATE_SERVERS.md#check-that-the-model-can-use-a-tool) and look for the provider name. **Prepared on this phone** means the local parser handled the request after the provider failed.
 
 * **Save blueprint** keeps an editable copy on your phone. Reopen it from **Saved blueprints**. Duplicate a saved item to keep the original while editing. Delete removes only the phone copy.
 * The **download arrow** exports the compiled file through Android's file picker. The folder or cloud destination you choose gets a separate, readable copy.
