@@ -54,7 +54,7 @@ internal class Pocket(checks: List<Task>, private val file: ForgeFile? = null) {
     fun frame() = detail?.let {
         Display.detail(heading, it, pages.size > 1,
             if (!onFile) null else if (reviewing) "OK Send   Back Menu" else "OK Review  Back Menu")
-    } ?: Display.menu(labels, selection)
+    } ?: Display.menu(labels, selection, hint = if (onFile) "↑↓   OK Review   Back" else null)
 
     fun input(key: Key): Action = when {
         key == Key.BACK || key == Key.LEFT -> {

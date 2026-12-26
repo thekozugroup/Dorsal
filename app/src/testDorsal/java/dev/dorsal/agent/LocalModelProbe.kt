@@ -23,7 +23,8 @@ object LocalModelProbe {
         "Which RPC version does this Flipper support?" to setOf(Task.COMPATIBILITY),
         "Is it charging?" to setOf(Task.BATTERY),
         "How much room is left on the microSD?" to setOf(Task.STORAGE),
-        "Hello!" to emptySet()
+        "Hello!" to emptySet(),
+        "Test the USB connection." to setOf(Task.LINK)
     )
 
     @JvmStatic fun main(args: Array<String>) = runBlocking {

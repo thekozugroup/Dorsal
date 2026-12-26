@@ -49,7 +49,8 @@ private fun SectionLabel(label: String) {
 }
 
 @Composable
-internal fun ForgePage(model: DorsalModel, pair: () -> Unit, display: () -> Unit, active: Boolean = true) {
+internal fun ForgePage(model: DorsalModel, pair: () -> Unit, usb: () -> Unit, display: () -> Unit,
+                       active: Boolean = true) {
     val forge = model.forge
     val value = forge.draft
     val focus = LocalFocusManager.current
@@ -65,7 +66,7 @@ internal fun ForgePage(model: DorsalModel, pair: () -> Unit, display: () -> Unit
         if (forge.generating) forge.stopGenerating() else if (!forge.busy) close()
     }
     if (value == null) {
-        ForgeHome(model)
+        ForgeHome(model, usb)
         return
     }
     fun saveFile() {
@@ -108,24 +109,30 @@ internal fun ForgePage(model: DorsalModel, pair: () -> Unit, display: () -> Unit
             focus.clearFocus()
             forge.save(model.settings)
         }
-        val action = when {
-            running -> "View Flipper controls"
-            model.demo -> "Try sending in demo"
-            !model.online -> "Connect to send"
-            else -> "Send to Flipper"
-        }
-        val send = {
-            focus.clearFocus()
-            when {
-                running -> display()
-                !model.live -> pair()
-                else -> model.sendBlueprint()
+        if (!model.live) {
+            // Connecting never transfers a file. Return to this draft for a separate Send.
+            ConnectionOptions(
+                bluetooth = { focus.clearFocus(); pair() },
+                usb = { focus.clearFocus(); usb() },
+                enabled = active && !model.connecting && !forge.busy
+            )
+        } else {
+            val action = when {
+                running -> "View Flipper controls"
+                model.demo -> "Try sending in demo"
+                model.isUsb -> "Send by USB"
+                else -> "Send to Flipper"
             }
+            val send = {
+                focus.clearFocus()
+                if (running) display() else model.sendBlueprint()
+            }
+            // Returning to an open controls menu never submits the draft.
+            val allowed = active && (running || (valid && model.canSubmit))
+            if (forge.dirty) Secondary(send, Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                enabled = allowed) { Text(action, fontSize = 16.sp) }
+            else Primary(action, if (model.isUsb && !running) Glyph.Usb else Glyph.Flipper, allowed, send)
         }
-        val allowed = valid && !model.connecting && (!model.live || model.canSubmit)
-        if (forge.dirty) Secondary(send, Modifier.fillMaxWidth().heightIn(min = 52.dp),
-            enabled = allowed) { Text(action, fontSize = 16.sp) }
-        else Primary(action, Glyph.Flipper, allowed, send)
         if (forge.saved != null && !forge.busy) {
             Group {
                 if (!forge.dirty && !running) Option(Glyph.Pin, if (activePin) "Unpin from Flipper" else "Pin to Flipper",
@@ -171,7 +178,7 @@ private fun ForgeStatus(studio: ForgeStudio) {
 }
 
 @Composable
-private fun ForgeHome(model: DorsalModel) {
+private fun ForgeHome(model: DorsalModel, usb: () -> Unit) {
     val studio = model.forge
     val focus = LocalFocusManager.current
     val notice = model.assistantNotice
@@ -186,7 +193,8 @@ private fun ForgeHome(model: DorsalModel) {
         Row(Modifier.fillMaxWidth().heightIn(min = 72.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Forge", Modifier.weight(1f).semantics { heading() }, fontSize = 30.sp, lineHeight = 36.sp,
                 fontWeight = FontWeight.SemiBold, letterSpacing = (-.6).sp)
-            Dolphin(50.dp)
+            if (model.live || model.connecting) Dolphin(50.dp)
+            else UsbShortcut { focus.clearFocus(); usb() }
         }
         Text("What would you like to make?", fontSize = 21.sp, lineHeight = 27.sp,
             fontWeight = FontWeight.Medium, letterSpacing = (-.4).sp)

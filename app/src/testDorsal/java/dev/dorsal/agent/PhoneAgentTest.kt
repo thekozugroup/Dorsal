@@ -62,15 +62,47 @@ class PhoneAgentTest {
             "Battery status" to Task.BATTERY,
             "How much room is left on my microSD?" to Task.STORAGE,
             "Which firmware version do I have?" to Task.FIRMWARE,
+            "What firmware version am I running?" to Task.FIRMWARE,
             "What is my firmware build date?" to Task.FIRMWARE,
             "Build-date" to Task.FIRMWARE,
             "What time does my Flipper show?" to Task.CLOCK,
             "Is the clock in sync?" to Task.CLOCK,
             "Am I still connected?" to Task.LINK,
-            "Bluetooth response time" to Task.LINK
+            "Bluetooth response time" to Task.LINK,
+            "USB round-trip time?" to Task.LINK,
+            "USB ping time" to Task.LINK,
+            "Bluetooth response-time" to Task.LINK,
+            "Test my USB-C connection" to Task.LINK,
+            "Is the cable working?" to Task.LINK,
+            "Check OTG" to Task.LINK,
+            "How long does a request over USB take?" to Task.LINK
         )
         samples.forEach { (question, expected) ->
             assertEquals(question, expected.name, agent.ask(question, local) { it.name })
+        }
+    }
+
+    @Test fun offlineChecksRespectExclusionsAndUnsupportedTimings() = runBlocking {
+        val examples = mapOf(
+            "Don’t ping the Flipper" to null,
+            "Do not check battery or storage" to null,
+            "Check my device except for the battery" to null,
+            "Measure USB transfer time" to null,
+            "Check current USB throughput" to null,
+            "How long does a USB transfer on my Flipper take?" to null,
+            "How long does charging over USB take?" to null,
+            "How long does it take to charge over USB?" to null,
+            "How fast are USB transfers?" to null,
+            "Check the USB connection before the transfer" to Task.LINK,
+            "Check firmware and skip the battery" to Task.FIRMWARE,
+            "Could you check the USB connection but not the clock?" to Task.LINK,
+            "Check battery and storage, except storage" to Task.BATTERY,
+            "Only check the battery" to Task.BATTERY
+        )
+        for ((question, expected) in examples) {
+            val seen = mutableListOf<Task>()
+            agent.ask(question, local) { seen += it; it.title }
+            assertEquals(question, listOfNotNull(expected), seen)
         }
     }
 

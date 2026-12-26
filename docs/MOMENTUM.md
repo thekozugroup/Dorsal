@@ -4,6 +4,10 @@ Dorsal targets [Momentum mntm-012](https://github.com/Next-Flip/Momentum-Firmwar
 
 ## Connecting
 
+For a wired connection, use [USB setup](USB.md). Keep the Flipper’s standard serial interface available and the device unlocked. Bluetooth pairing is optional when using a cable.
+
+For Bluetooth, follow these steps.
+
 1. Unlock your Flipper. Enable Bluetooth in its settings and close other connected Flipper clients. Leave the Flipper on its regular home screen.
 2. Start discovery in Dorsal. Look for the custom name you chose in Momentum. Dorsal also recognizes the advertised service when the name has no Flipper prefix. A previously paired, renamed device may appear only while advertising.
 3. Match the PIN shown on your Flipper in Android. Once connected, run the Firmware check. Tagged builds show **Momentum mntm-012**. A generic branch such as `dev` alone cannot establish firmware identity.

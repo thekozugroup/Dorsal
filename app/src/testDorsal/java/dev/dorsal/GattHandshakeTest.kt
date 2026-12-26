@@ -190,6 +190,8 @@ class GattHandshakeTest {
             assertTrue(model.online)
             model.disconnect()
             main.idle()
+            assertTrue(model.forge.message.isEmpty())
+            assertEquals("Poster", model.forge.draft?.title)
             assertTrue(ready.isClosed)
             assertFalse(model.supportsDisplay)
             assertEquals("", model.protocol)

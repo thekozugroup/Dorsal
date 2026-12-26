@@ -15,6 +15,8 @@ internal sealed interface Packet {
 
 internal interface SerialPort {
     val chunkSize: Int
+    // GATT grants absolute byte credits. USB bulk transfers use endpoint backpressure.
+    val usesCredits: Boolean get() = true
     suspend fun start(): Int
     suspend fun send(bytes: ByteArray)
     suspend fun next(): Packet
@@ -23,7 +25,7 @@ internal interface SerialPort {
 
 internal class DeviceStatus(val code: Int) : IOException("Flipper returned status $code")
 
-/** One writer per session. All RPC data, including virtual screens, shares a credit window.
+/** One writer per session. All RPC data, including virtual screens, shares the same transport.
  * A lost acknowledgement makes the remainder ambiguous, so never retry a partial frame. */
 internal class RpcSession(private val port: SerialPort) {
     private val queue = Mutex()
@@ -81,8 +83,10 @@ internal class RpcSession(private val port: SerialPort) {
         try {
             withTimeout(12000) {
                 while (offset < frame.size) {
-                    credits.tryReceive().getOrNull()?.let { remaining = it }
-                    while (remaining == 0) remaining = withTimeout(3500) { credits.receive() }
+                    if (port.usesCredits) {
+                        credits.tryReceive().getOrNull()?.let { remaining = it }
+                        while (remaining == 0) remaining = withTimeout(3500) { credits.receive() }
+                    }
                     // Check after the suspension. A grant that raced with disconnect
                     // never authorizes a write on the retired session.
                     if (reader?.isActive != true) throw LinkError("Link closed")
@@ -95,14 +99,17 @@ internal class RpcSession(private val port: SerialPort) {
                         beforeSend?.invoke()
                         started = true
                     }
-                    val n = minOf(remaining, frame.size - offset, port.chunkSize.coerceIn(1, 243))
-                    remaining -= n // A new absolute credit can arrive before the write ack.
+                    val available = if (port.usesCredits) remaining else frame.size - offset
+                    val n = minOf(available, frame.size - offset, port.chunkSize.coerceIn(1, 243))
+                    if (port.usesCredits) remaining -= n // Credit can arrive before the write ack.
                     port.send(frame.copyOfRange(offset, offset + n))
                     offset += n
                 }
             }
         } catch (e: Exception) {
-            if (started || e is TimeoutCancellationException) port.abort("Interrupted Bluetooth write")
+            if (started || e is TimeoutCancellationException) port.abort(
+                if (port.usesCredits) "Interrupted Bluetooth write" else "Interrupted USB write"
+            )
             throw e
         }
     }

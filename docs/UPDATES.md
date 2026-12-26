@@ -4,7 +4,7 @@ Dorsal is distributed as a signed APK. The **Updates** page reads [the latest re
 
 ## First upgrade from 0.7.4 or earlier
 
-Open the **Download Dorsal 0.7.5 for Android** link in the [release notes](https://github.com/thekozugroup/Dorsal/releases/tag/v0.7.5). Open the downloaded APK and confirm the update in Android. Keep the previous version installed to preserve your chats, settings and blueprints.
+Open the Android download link in the [latest release notes](https://github.com/thekozugroup/Dorsal/releases/latest). Open the downloaded APK and confirm the update in Android. Keep the previous version installed to preserve your chats, settings and blueprints.
 
 Earlier versions cannot find a download linked in the release notes. After this one-time manual upgrade, use **Settings → Updates → Check for updates**. Version 0.7.5 supports both release attachments and APKs linked to a specific commit in the Dorsal repository.
 

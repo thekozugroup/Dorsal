@@ -16,8 +16,12 @@ You can also start with a template. Choose a brand and buttons or enter the mess
 
 * **Save blueprint** keeps an editable copy on your phone. Reopen it from **Saved blueprints**. Duplicate a saved item to keep the original while editing. Delete removes only the phone copy.
 * The **download arrow** exports the compiled file through Android's file picker. The folder or cloud destination you choose gets a separate, readable copy.
-* **Send to Flipper** writes the current version to the SD card. If you see **Connect to send**, complete pairing, return to the blueprint and tap Send. Changes on the phone and SD card are independent.
+* Choose **Connect by USB** or **Connect by Bluetooth** if you are offline. A connection leaves your blueprint open for review. Tap **Send by USB** or **Send to Flipper** to write this version to the SD card. Changing the copy on your phone leaves the card untouched.
 * **Try sending in demo** only previews the hardware action. Saving, deleting and exporting on your phone are real in demo mode too.
+
+## Use a USB cable
+
+The same editable templates, file preview, export, saved blueprints and pinned transfers work over either connection. The USB path uses the Flipper’s serial RPC interface. It needs a data cable and Android USB host support. See [USB setup](USB.md) for firmware requirements, checks and recovery. No Flipper app package or ready-made script is included.
 
 ## Use the physical buttons
 

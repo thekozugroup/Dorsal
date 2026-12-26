@@ -58,8 +58,9 @@ internal class ForgeStudio(
         private set
     var progress by mutableStateOf("")
         private set
-    var message by mutableStateOf("")
-        private set
+    private data class Notice(val text: String, val connectionOnly: Boolean = false)
+    private var notice by mutableStateOf(Notice(""))
+    val message get() = notice.text
     var error by mutableStateOf("")
         private set
     var pinned by mutableStateOf<Blueprint?>(null)
@@ -90,13 +91,13 @@ internal class ForgeStudio(
         original = saved
         draft = next
         error = ""
-        message = ""
+        notice = Notice("")
     }
 
     fun edit(value: ForgeDraft) {
         if (busy) return
         draft = value
-        message = ""
+        notice = Notice("")
         error = ""
     }
 
@@ -105,7 +106,7 @@ internal class ForgeStudio(
         original = null
         draft = null
         error = ""
-        message = ""
+        notice = Notice("")
     }
 
     fun duplicate() {
@@ -115,7 +116,7 @@ internal class ForgeStudio(
 
     private fun store(next: List<Blueprint>, onSuccess: () -> Unit) {
         progress = "Saving…"
-        message = ""
+        notice = Notice("")
         error = ""
         scope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { archive.write(next) } }
@@ -147,7 +148,7 @@ internal class ForgeStudio(
             original = entry
             draft = canonical
             if (pinned?.id == id) pinned = entry
-            message = "Saved on this phone."
+            notice = Notice("Saved on this phone.")
         }
     }
 
@@ -157,7 +158,7 @@ internal class ForgeStudio(
         store(items.filterNot { it.id == item.id }) {
             if (pinned?.id == item.id) pinned = null
             close()
-            message = "Removed from this phone."
+            notice = Notice("Removed from this phone.")
         }
     }
 
@@ -211,7 +212,7 @@ internal class ForgeStudio(
                     draft = result
                     if (valid(result, settings)) {
                         prompt = ""
-                        if (fallback.isNotBlank()) message = "$fallback Prepared on this phone."
+                        if (fallback.isNotBlank()) notice = Notice("$fallback Prepared on this phone.")
                     }
                 }
             } finally {
@@ -231,7 +232,7 @@ internal class ForgeStudio(
         outgoing = value.compile()
         progress = "Choosing where to save…"
         error = ""
-        message = ""
+        notice = Notice("")
         return outgoing?.name
     }
 
@@ -251,7 +252,7 @@ internal class ForgeStudio(
                 }
             } }
             progress = ""
-            result.onSuccess { message = "Exported ${file.name}." }
+            result.onSuccess { notice = Notice("Exported ${file.name}.") }
                 .onFailure { error = "Couldn’t export. Try a different folder." }
         }
     }
@@ -260,10 +261,10 @@ internal class ForgeStudio(
         val value = draft ?: return
         if (busy || !valid(value, settings)) return
         val file = value.compile()
-        message = ""
+        notice = Notice("")
         error = ""
         if (demo) {
-            message = "Demo only. Would save ${file.path}."
+            notice = Notice("Demo only. Would save ${file.path}.", connectionOnly = true)
             return
         }
         if (rpc == null) { error = "Connect your Flipper first."; return }
@@ -271,7 +272,8 @@ internal class ForgeStudio(
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val path = rpc.sendForge(file)
-                message = "Verified on your Flipper. $path"
+                ensureActive()
+                notice = Notice("Verified on your Flipper. $path", connectionOnly = true)
             } catch (cancel: CancellationException) {
                 error = "Connection interrupted. Check the SD card before trying again."
                 throw cancel
@@ -288,5 +290,10 @@ internal class ForgeStudio(
         job.start()
     }
 
-    fun disconnected() { transfer?.cancel() }
+    fun disconnected() {
+        transfer?.cancel()
+        // Verification belongs to the previous Flipper. Keep phone-side feedback
+        // and interrupted-write warnings with the draft when changing links.
+        if (notice.connectionOnly) notice = Notice("")
+    }
 }

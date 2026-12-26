@@ -21,7 +21,7 @@ private class DisplayStopped : Exception()
 private class ReturnToMenu : Exception()
 private class BlueprintChanged : Exception()
 
-/** Main-thread input ordering. A burst of presses can arrive in a single BLE packet, or
+/** Main-thread input ordering. A burst of presses can arrive in a single packet, or
  * while the phone is still writing the 1,024-byte review frame. Never treat one of those
  * presses as confirmation of a filename the Flipper hasn't received yet. */
 internal class DisplayKeys(private val blueprint: Blueprint?) {
@@ -47,17 +47,21 @@ internal class DisplayKeys(private val blueprint: Blueprint?) {
 internal class DorsalModel(private val app: Application) : LinkModel(app) {
     val book = ChatBook(app)
     val updates by lazy { UpdateController(app, viewModelScope) }
-    internal var discovery = ModelDiscovery()
+    private val privateNetwork = AndroidPrivateNetwork(app)
+    internal var discovery = ModelDiscovery(network = privateNetwork)
     private var thread = ChatBook.newId()
     private val drafts = mutableMapOf<String, String>()
     var health by mutableStateOf<Exchange?>(null)
         private set
     private val preferences = Preferences(app)
-    private val planner = RemotePlanner()
+    private val planner = RemotePlanner(network = privateNetwork)
     private val agent = PhoneAgent(planner)
     val forge = ForgeStudio(app, viewModelScope, planner) { settingsDraft }
     private var rpc: RpcSession? = null
-    private var transport: Gatt? = null
+    private var transport: SerialPort? = null
+    internal var openCable: suspend () -> UsbLink = { openUsb(app) }
+    private var firmwareOrigin by mutableStateOf<String?>(null)
+    val momentum get() = momentumLabel(readings?.software, firmwareOrigin)
     private var request: Job? = null
     private var sequence = 0L
     private var display: Job? = null
@@ -136,29 +140,74 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
         }
     }
 
-    override suspend fun onReady(link: Gatt) {
-        val channel = RpcSession(BlePort(link))
-        transport = link
+    override suspend fun onReady(link: Gatt) = bindRpc(openRpc(BlePort(link)))
+
+    fun connectUsb() {
+        if (demo) return
+        connectCable {
+            val link = openCable()
+            Cable(
+                device = link.device,
+                prepare = {
+                    val version = openRpc(link)
+                    val snapshot = usbReadings(link)
+                    // Don't switch conversations for an incomplete connection.
+                    bindRpc(version)
+                    snapshot
+                },
+                read = { usbReadings(link) },
+                awaitClosed = link::awaitClosed,
+                close = link::close
+            )
+        }
+    }
+
+    private suspend fun openRpc(port: SerialPort): String {
+        val channel = RpcSession(port)
+        transport = port
         rpc = channel
         channel.open(viewModelScope)
-        protocol = try {
+        val versionLabel = try {
             val version = channel.query(Query.VERSION)
             "${version["major"]}.${version["minor"]}"
         } catch (_: DeviceStatus) { "" }
+        currentCoroutineContext().ensureActive()
+        return versionLabel
+    }
+
+    private fun bindRpc(versionLabel: String) {
+        protocol = versionLabel
         if (lastAddress != current?.address) clear()
         book.bind(current?.address)
         lastAddress = current?.address
         displayMessage = ""
     }
 
+    // USB has no GATT battery or firmware characteristics. Read those fields
+    // from the same RPC session that passed the handshake, when supported.
+    private suspend fun usbReadings(link: UsbLink): Readings {
+        val channel = rpc ?: throw LinkError("USB disconnected.")
+        suspend fun fields(query: Query): Map<String, String> {
+            if (transport !== link) throw LinkError("USB disconnected.")
+            return try { channel.query(query) } catch (_: DeviceStatus) { emptyMap() }
+        }
+        val power = fields(Query.POWER)
+        val info = fields(Query.DEVICE)
+        currentCoroutineContext().ensureActive()
+        if (transport !== link) throw LinkError("USB disconnected.")
+        firmwareOrigin = info["firmware_origin_fork"]
+        return Readings(power["charge_level"]?.toIntOrNull()?.takeIf { it in 0..100 },
+            info["firmware_version"], info["hardware_model"])
+    }
+
     override fun onLost() {
         forge.disconnected()
         book.bind(null)
-        health = null
         pending?.let { text ->
             if (!demo) record(text, "Connection interrupted. Check the result before trying again.",
                 emptyList(), displayBusy)
         }
+        health = null
         request?.cancel()
         request = null
         pending = null
@@ -175,6 +224,7 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
         rpc?.dispose()
         rpc = null
         transport = null
+        firmwareOrigin = null
         protocol = ""
     }
 
@@ -264,14 +314,14 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
             if (physical && exitRequested) throw DisplayStopped()
             if (physical && backRequested) throw ReturnToMenu()
         }
-        val readings = Health(query = {
+        val readings = Health(isUsb = isUsb, query = {
             checkpoint()
             channel.query(it)
         })
         return { task ->
             checkpoint()
             when {
-                task == Task.SAVE_REPORT -> saveReport(channel, ::checkpoint)
+                task == Task.SAVE_REPORT -> saveReport(channel, ::checkpoint, isUsb)
                 !task.isCheck -> utility(task, app, channel)
                 else -> readings.check(task)
             }
@@ -329,7 +379,8 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                record(text, "Couldn’t finish. Check your Flipper and the Bluetooth connection.", emptyList(), false)
+                ensureActive()
+                record(text, "Couldn’t finish. Check your Flipper and its connection.", emptyList(), false)
             } finally {
                 if (request === coroutineContext.job) {
                     pending = null
@@ -494,7 +545,7 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
                     if (started && channel != null && isActive) {
                         try { channel.stopScreen() }
                         catch (e: Exception) {
-                            if (e !is DeviceStatus || e.code != 20) link?.close("Display stopped")
+                            if (e !is DeviceStatus || e.code != 20) link?.abort("Display stopped")
                         }
                     }
                     if (keys === queue) {

@@ -12,6 +12,24 @@ class PocketForgeTest {
 
     private fun DisplayKeys.next() = events.tryReceive().getOrThrow()
 
+    @Test fun lcdShowsReviewOnThePinnedFileAndSendOnlyAfterReview() {
+        val menu = Pocket(listOf(Task.BATTERY), file)
+        fun footer(frame: ByteArray) = frame.copyOfRange(55 * Display.WIDTH / 8, Display.SIZE)
+        fun expect(text: String) {
+            val expected = Display.detail("", emptyList(), hint = text)
+            assertArrayEquals(footer(expected), footer(menu.frame()))
+        }
+        expect("↑↓ Move  OK Run  Back")
+        menu.input(Key.DOWN)
+        expect("↑↓   OK Review   Back")
+        menu.input(Key.OK)
+        expect("OK Send   Back Menu")
+        menu.input(Key.BACK)
+        expect("↑↓   OK Review   Back")
+        menu.input(Key.DOWN)
+        expect("↑↓ Move  OK Run  Back")
+    }
+
     @Test fun guidanceTracksThePhysicalMenuReviewAndResultPages() {
         val menu = Pocket(Task.checks, file)
         assertEquals(ControlGuide.MENU, menu.guide)

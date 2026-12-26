@@ -4,6 +4,23 @@ The first useful result depends on why someone opens Dorsal. A returning owner m
 
 This review applies Code with Beto’s [mobile UI](https://github.com/code-with-beto/skills/tree/246e0c74d8e5752987cf84f3f54b7c92a40f2218/plugins/code-with-beto/skills/cwb-mobile-ui), [onboarding](https://github.com/code-with-beto/skills/tree/246e0c74d8e5752987cf84f3f54b7c92a40f2218/plugins/code-with-beto/skills/cwb-onboarding) and [app icon](https://github.com/code-with-beto/skills/tree/246e0c74d8e5752987cf84f3f54b7c92a40f2218/plugins/code-with-beto/skills/app-icon) guidance. [QA](../QA.md) records release verification separately.
 
+## Dorsal 0.7.6 interaction review
+
+Two common starting points shaped this update. Someone pasting a working model URL wants to save it without losing their place. Someone editing a blueprint wants to connect a cable, check exactly what will be sent and get back to their draft. Both paths stay on the existing five pages.
+
+| Intent | Change | Acceptance check |
+| --- | --- | --- |
+| Save a model I already know | **Save** stays in the heading while the form has changes. The address wraps and the form shows the normalized inference URL. | At 320 × 600 dp in dark mode, paste a model list URL, type an ID, refresh against an empty catalog and save without another scroll. Reopen Settings and confirm the endpoint and ID. |
+| Find out why a private model server failed | The result identifies a lookup, connection, HTTPS, login, certificate or list problem. The next available action appears with it. | Cancel certificate review and check that the test server saw no HTTP request. Verify the fingerprint and confirm that only the requested catalog is fetched. |
+| Use my full Tailscale machine name | A unique VPN search domain can supply a full-name suggestion. The name changes only on a tap. | Choose the suggested name and verify that the old API key and certificate do not follow it. |
+| Connect without Bluetooth | A cable shortcut sits in Chat and Forge. Settings offers **Connect by USB** beside the pairing path. | Deny USB, retry and run Health check with Bluetooth permissions denied. Switch to Bluetooth after a USB failure. |
+| Check the cable or several readings in one question | “USB round-trip time” measures a request and reply. Dorsal can fill in a missing reading from a clear two-part question. | Ask for firmware and board revision and check for one reading each. Try “Check firmware and skip the battery” with the provider offline. A transfer-speed question should produce no clock, power or latency reading. |
+| Send my draft by cable | The editor offers Bluetooth and USB. The connection step preserves the work. Sending is separate and displays the verified path on success. | At 160% text size, find both actions above the dock. Unplug and confirm that the draft stays open and the previous device’s verification disappears. Reconnecting never repeats a write. |
+| Review a pinned blueprint on the handheld | The physical menu’s OK hint changes from Run to Review when the file is selected. | Press OK to review the target, Back to return and OK twice to send. Check one write and the receipt. |
+| Return to an open controls session | **View Flipper controls** remains available while a different blueprint is incomplete. | Open controls, switch to an empty QR draft and return to the same session. Confirm that ending controls leaves the blank draft unsendable. |
+
+See [private servers](PRIVATE_SERVERS.md) and [USB setup](USB.md) for the matching recovery paths.
+
 ## Dorsal 0.7.5 interaction review
 
 The background stays still while you navigate. Each page uses the same solid light or dark color. Translucent buttons and the five-icon dock use a uniform fill. Selected tabs keep their moving highlight. Rounded groups have 2 dp between rows and no divider strokes. The launcher and the NFC note preview also have solid backgrounds.

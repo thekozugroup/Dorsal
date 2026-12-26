@@ -2,9 +2,9 @@
 
 Use your Flipper Zero as the interface for an assistant that runs on your Android phone. Choose a task with the physical buttons and read the result on the Flipper’s display. You can also ask a question on your phone and pin a set of checks to the hardware menu.
 
-**[Download Dorsal 0.7.5 for Android](https://raw.githubusercontent.com/thekozugroup/Dorsal/1c41b9a1eb62c209e3b856ce78b8cc6e2c53ada8/Dorsal-0.7.5.apk)** · Android 8.0 or later · [Release notes and checksum](https://github.com/thekozugroup/Dorsal/releases/tag/v0.7.5)
+**[Download Dorsal 0.7.6 for Android](https://raw.githubusercontent.com/thekozugroup/Dorsal/72bacfba19270bb31709e09ae8a418403bb82353/Dorsal-0.7.6.apk)** · Android 8.0 or later · [Release notes and checksum](https://github.com/thekozugroup/Dorsal/releases/tag/v0.7.6)
 
-**Using 0.7.4 or earlier?** Open the APK above and confirm the update in Android. Keep Dorsal installed to preserve your chats, settings and blueprints. This is a one-time manual upgrade.
+**Already using 0.7.5?** Open **Settings → On this phone → Updates → Check for updates**. For 0.7.4 or earlier, open the APK above and choose **Update** in Android. Keep Dorsal installed to preserve your chats, settings and blueprints.
 
 ![Dorsal chat, conversation history, Forge, Apps and Settings](docs/screens.png)
 
@@ -15,12 +15,12 @@ This directory is a standalone Android Studio project. It includes **Vesper Devi
 ## First use
 
 1. Install the signed APK on your Android phone. Open **Dorsal**. Choose **Try a demo** to explore the menus with sample data. It needs no permissions, device or API key. The demo simulates device actions. Tap the dolphin or open Settings to exit.
-2. On your Flipper, open **Settings → Bluetooth**, turn it on and unlock the device. Disconnect other Flipper clients.
-3. Tap **Scan for devices** or **Settings → Pair a Flipper**. On Android 12 or later, grant Nearby devices. On Android 8–11, Bluetooth discovery requires Location permission and the Location switch. Select the device by name and address suffix. Enter the PIN from the Flipper in Android’s pairing dialog. For a renamed device, see [Momentum](docs/MOMENTUM.md).
+2. Unlock your Flipper, leave it on the home screen and close other Flipper clients. Choose one of the two connections below.
+3. For **USB**, plug a data cable into a phone with USB host support and tap **Settings → Connect by USB**. Allow Android to use the device. For **Bluetooth**, turn it on in your Flipper’s settings, tap **Settings → Pair a Flipper** and select its name and address suffix. Enter the PIN from the Flipper in Android’s pairing dialog. Android 12 and later need Nearby devices for Bluetooth. Android 8–11 need Location permission and the Location switch for scanning. See [USB setup](docs/USB.md) and [Momentum](docs/MOMENTUM.md).
 4. Once connected, tap **Use Flipper controls**. Up and Down select a task or change result pages. OK runs a task. OK on the result repeats it. Back returns to the menu. Press Back again to exit. Your phone also has **Stop controls**. Android 13 and later can hide the foreground service notification.
 5. In chat, ask “How much space is left and is the battery charging?” Tap **Pin** below the reply and open controls to rerun the checks from the top of the physical menu. To change the pin, stop controls first. Pinned checks run offline. Demo pins are temporary.
 
-Flipper controls require firmware with virtual display input forwarding (RPC 0.22 or later). Dorsal verifies the link and asks the firmware for its RPC version. A firmware variant can still reject display mode. If a connection drops, Dorsal clears live readings and tries again after 1, 2 and 4 seconds. It never automatically reopens the display or repeats an interrupted action. If a stale pairing persists, forget the pairing on both devices and pair again.
+Flipper controls require firmware with virtual display input forwarding (RPC 0.22 or later). Dorsal verifies the link and asks the firmware for its RPC version. A firmware variant can still reject display mode. If a connection drops, Dorsal clears live readings. Bluetooth retries after 1, 2 and 4 seconds. For USB, check the cable and tap **Try USB again**. Dorsal never automatically reopens the display or repeats an interrupted action. If a stale pairing persists, forget the pairing on both devices and pair again.
 
 ## Five pages
 
@@ -30,11 +30,11 @@ The frosted dock has five icons. Each has a spoken label and a selected state. T
 * **History** lets you search by device or message and read saved chats offline. Reconnect the same Flipper to continue. Use the trash button inside a conversation to delete one, or on the unfiltered list to clear all. Each deletion needs confirmation.
 * **[Forge](docs/FORGE.md)** creates editable TV remotes, QR codes and NFC notes. Try “Make an LG TV remote with volume and mute”. Save a blueprint, export the file or pin it to the Flipper menu. Demo simulates device transfers. Local saves and exports still create real files.
 * **Apps** lists [16 app shortcuts](docs/APPS.md). Search by name or filter by category. Tap an app to open a compatible installed copy on the Flipper. Most have a link to Flipper Lab. You can also type **Open Clock** or **Launch Snake**. Close Flipper controls before launching an app. Dorsal does not download or install app binaries.
-* **Settings** handles pairing, provider setup and a five-part **Health check**. Starting a check while disconnected opens pairing first. A check requested during another task runs when the Flipper is free if you stay on the page. **Clear pairing** disconnects and opens Android Bluetooth settings. Choose Forget there and on the Flipper. Chat history remains on this phone.
+* **Settings** handles Bluetooth pairing, USB, provider setup and a five-part **Health check**. Starting a check while disconnected lets you choose the connection first. A check requested during another task runs when the Flipper is free if you stay on the page. **Clear pairing** disconnects and opens Android Bluetooth settings. Choose Forget there and on the Flipper. Chat history remains on this phone.
 
 ## Updating Dorsal
 
-The signed 0.7.5 APK is linked in the release notes. Earlier versions cannot find this type of download. Starting with 0.7.5, Dorsal can get updates from a GitHub release attachment or a verified link to the APK in the same repository.
+Starting with 0.7.5, Dorsal can get updates from a GitHub release attachment or a verified link to the APK in the same repository. For an earlier version, install the APK linked above once.
 
 Open **Settings → On this phone → Updates**. Choose **Check for updates** to ask [thekozugroup/Dorsal](https://github.com/thekozugroup/Dorsal) for its latest stable GitHub release. If a newer APK is available, review the notes and tap **Download**. You can cancel a check or download. Dorsal makes no scheduled update requests. Checking and downloading use GitHub directly and never use your model provider or its API key.
 
@@ -42,7 +42,7 @@ Dorsal checks the file size, app identity, version and signing certificates. It 
 
 ## Tools
 
-Once paired, you can run these 14 tasks from the hardware menu, phone menu or chat. Check results use the latest available responses. An unavailable field stays marked as unavailable.
+Once connected over USB or Bluetooth, you can run these 14 tasks from the hardware menu, phone menu or chat. Check results use the latest available responses. An unavailable field stays marked as unavailable.
 
 | Device check | What you get |
 | --- | --- |
@@ -51,7 +51,7 @@ Once paired, you can run these 14 tasks from the hardware menu, phone menu or ch
 | Storage | Free and total space on the SD card and internal storage |
 | Firmware | Installed version, hardware model and build date when available |
 | Clock | Date, time and difference from your phone’s local clock |
-| Connection | Timed Bluetooth round trip |
+| Connection | Timed USB or Bluetooth round trip |
 | Power details | Battery voltage, current and reported capacity |
 | Hardware | Model, hardware target, board revision and firmware API |
 | Device status | Screen lock and app loader status |
@@ -81,6 +81,8 @@ Selecting a provider starts a draft. Until you save it, Chat and Forge keep usin
 
 ### Find models on a custom server
 
+**Using Tailscale?** Connect Tailscale on the phone, then paste the working HTTPS address into **Settings → Custom**. A base ending in `/v1`, the model list at `/v1/models` and the full `/v1/chat/completions` endpoint all work. Tap **Refresh models**. If the server has no list, enter the exact **Model ID** and tap **Save** at the top. See [private servers](docs/PRIVATE_SERVERS.md) for MagicDNS, TLS and how to verify a certificate.
+
 In **Settings → Custom**, enter the API endpoint and tap **Next**. If the server needs a key, enter it and tap **Done**. Done closes the keyboard. Once editing finishes, Dorsal requests the server’s `models` list. Choose **Browse models**, search locally and select a model. If you already know the exact ID, typing in **Model ID** cancels a pending automatic lookup. Model listings can include models that do not support tool calls. Use **Refresh models** to fetch a new list. Dorsal skips discovery in the demo. Listing models does not send chat messages.
 
 A key belongs only in the API key field. If Dorsal finds the same key in the endpoint or model ID, it waits for you to remove that copy before saving settings or requesting models. Dorsal checks a new key after you finish typing so a partial key like `s` does not flag `https`.
@@ -91,15 +93,15 @@ Dorsal reads up to 1 MiB of model metadata and shows the first 2,048 unique, usa
 
 **Custom** supports the [Chat Completions](https://platform.openai.com/docs/api-reference/chat/create) and [Responses](https://platform.openai.com/docs/api-reference/responses/create) formats. An origin such as `https://example.org` gets `/v1/chat/completions`. A base such as `https://example.org/gateway/v1` gets `/chat/completions`. For an exact endpoint, include the full path ending in `/chat/completions` or `/responses`.
 
-Use HTTPS except for a trusted server on this phone. For example, `http://localhost:11434/v1` uses `127.0.0.1` directly. Custom keys use Bearer authentication, with an `api-key` header for Azure OpenAI hosts ending in `.openai.azure.com`. Dorsal keeps the optional `api-version` query parameter during model discovery. An Azure deployment URL uses the resource’s `/openai/models` list. If your deployment has a different name, enter it manually. Credentials in a URL, redirects, other query parameters, arbitrary headers and streaming-only servers are unsupported.
+Use HTTPS except for a trusted server on this phone. For example, `http://localhost:11434/v1` uses `127.0.0.1` directly. Custom keys use Bearer authentication, with an `api-key` header for Azure OpenAI hosts ending in `.openai.azure.com`. Dorsal keeps the optional `api-version` query parameter during model discovery. An Azure deployment URL uses the resource’s `/openai/models` list. If your deployment has a different name, enter it manually. Discovery accepts a single redirect from `/models` to `/models/` on the same server with the same query. Other redirects, URL credentials, arbitrary query parameters or headers, and streaming-only servers are unsupported.
 
-For device questions in cloud mode Dorsal sends the current question with routing instructions, ten check definitions and model settings in one request. Dorsal executes the chosen checks in sequence and formats results locally. It can fall back to offline routing on provider errors. Forge prompts use one separate blueprint function. Menu choices, manual templates, app launches, explicit local commands and pinned checks run directly on the phone.
+For device questions in cloud mode Dorsal sends the current question with routing instructions, ten check definitions and model settings in one request. If a small model returns just one of two explicitly requested checks, the phone can add the missing reading. If the model selects nothing, the phone can recognize a single direct reading, such as the installed firmware version or the response time over USB. The phone validates the whole reply before completing a plan, executes the checks in sequence and formats results locally. It can fall back to offline routing on provider errors. Forge prompts use one separate blueprint function. Menu choices, manual templates, app launches, explicit local commands and pinned checks run directly on the phone.
 
 Device readings, pairing PINs, device IDs and earlier messages stay out of provider requests. Each question stands on its own. Avoid typing secrets into chat. The app saves one provider key, encrypted using Android Keystore. Saving **On device** removes the stored key. Model names and endpoints are stored as plain preferences. Saved check pins store task IDs only. Unsaved provider edits survive rotation in memory.
 
 Starting in 0.4.0, the phone stores up to 100 real chats with up to 200 turns each in a private SQLite database excluded from Android backups. The database uses the app sandbox and has no separate encryption layer. Each thread includes the device name and an installation-specific token for matching the same device. Demo conversations are temporary. Version 0.3.0 held conversations only in memory and has no chat archive to import.
 
-Dorsal uses dedicated requests for the listed functions. The upstream command pipeline is outside this build. Dorsal omits unrestricted execution, credential emulation, HID scripts, arbitrary radio operations, general file management, USB, voice and glasses integration.
+Dorsal uses dedicated requests for the listed functions. The upstream command pipeline is outside this build. Dorsal omits unrestricted execution, credential emulation, HID scripts, arbitrary radio operations, general file management, voice and glasses integration.
 
 ## Build and test
 

@@ -32,9 +32,18 @@ internal fun customUrl(value: String): String? {
     val path = when {
         base.isEmpty() -> "/v1/chat/completions"
         base.endsWith("/chat/completions") || base.endsWith("/responses") -> base
+        // Accept a pasted catalog URL as well as the inference route. A model path
+        // such as /models/team/v1 has its own prefix and remains untouched.
+        base.endsWith("/models") -> base.removeSuffix("/models") + "/chat/completions"
+        base.endsWith("/chat/completion") -> base + "s"
         else -> "$base/chat/completions"
     }
-    return endpoint.newBuilder().apply { if (loopback) host("127.0.0.1") }
+    return endpoint.newBuilder().apply {
+        if (loopback) host("127.0.0.1")
+        // A DNS search result may include a root dot. Android omits TLS SNI
+        // for such names. Keep the displayed and requested address identical.
+        if (endpoint.isHttps && endpoint.host.endsWith(".ts.net.")) host(endpoint.host.dropLast(1))
+    }
         .encodedPath(path).build().toString().takeIf { it.length <= 2048 }
 }
 

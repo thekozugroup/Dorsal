@@ -69,7 +69,7 @@ class GroupLayoutTest {
                 assertEquals(2f, (second.top - first.bottom).value, 0.5f)
             }
         }
-        checkGaps("Pair a Flipper", "Health check", "Clear pairing")
+        checkGaps("Pair a Flipper", "Connect by USB", "Health check", "Clear pairing")
         checkGaps("On device", "OpenRouter", "ChatGPT", "Custom", "DeepSeek")
         ui.onNodeWithText("Clear pairing").performClick()
         ui.onNodeWithText("Cancel").performClick()

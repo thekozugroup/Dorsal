@@ -9,6 +9,10 @@ import org.junit.Test
 class EndpointTest {
     @Test fun normalizesOnlyOriginsBasePathsAndCompleteUrls() {
         val valid = mapOf(
+            "https://studio-box.lab.ts.net.:8080/v1/models" to
+                "https://studio-box.lab.ts.net:8080/v1/chat/completions",
+            "https://studio-box:8080/v1/chat/completion" to "https://studio-box:8080/v1/chat/completions",
+            "https://studio-box:8080/v1/models/" to "https://studio-box:8080/v1/chat/completions",
             " HTTPS://EXAMPLE.TEST:443/ " to "https://example.test/v1/chat/completions",
             "https://gateway.test/v2/" to "https://gateway.test/v2/chat/completions",
             "https://gateway.test/chat/completions" to "https://gateway.test/chat/completions",

@@ -1,4 +1,107 @@
-# Dorsal 0.7.5 quality review
+# Dorsal 0.7.6 quality review
+
+## Results
+
+423/423 Dorsal test cases passed across 46 source suites. The separate Vesper Device UI test and all 21 verification-tool tests passed. Android lint found no errors. It flags Dorsal’s private certificate manager for manual review. That code rejects every inspection handshake and accepts only the exact leaf the user verified, within its validity period and for one endpoint. The [private server guide](docs/PRIVATE_SERVERS.md) explains when that applies.
+
+| Scripted area | Passed | Rate |
+| --- | ---: | ---: |
+| Design | 24/24 | 100% |
+| UX | 97/97 | 100% |
+| Capability | 189/189 | 100% |
+| Bluetooth | 63/63 | 100% |
+| USB | 40/40 | 100% |
+| Performance engineering | 10/10 | 100% |
+
+[How the test inventory works](tools/README.md#scripted-test-pass-rates) · [User journeys](docs/JOURNEYS.md) · [Cable setup](docs/USB.md) · [Private servers](docs/PRIVATE_SERVERS.md)
+
+A 100% row means all its required automated cases passed. The report counts each Android version separately. Missing results, a missing USB group, filtered cases, failures and skipped tests prevent a complete result. Physical compatibility and speed need separate measurements.
+
+## Changes tested
+
+* **Custom models.** The same HTTPS service can be entered as an API base, a model list, Chat Completions or Responses. Tests use a local server and simulated VPN DNS, including an unresolvable short name, full-name suggestion, trailing DNS dot, missing or changed network, empty list, HTML login page, invalid certificate, keyless operation and a changed server key. Tests verify that TLS review transmits no HTTP data. Approved credentials are scoped to the endpoint and reviewed certificate. A different or expired certificate stops requests.
+* **Settings.** Robolectric UI tests for Android 8 and 15 enter a manual ID with no key, refresh against an empty catalog and save from the fixed heading at 320 × 600 dp. A second journey cancels review, confirms a fingerprint, selects a model and forgets the certificate. A third switches to the full VPN name without forwarding the previous key.
+* **USB.** The host tests exercise permission denial, cancellation, detach, stale callbacks and rapid reopen. The simulated serial port tests cover fragmented startup, the RPC handshake, short writes and stalled transfers. A simulated device handles all 14 tasks, installed app lookup, hardware buttons, all three Forge file formats, checksum verification and disconnection during a write. No test requires a bundled Flipper app.
+* **Changing devices.** A phone-side save survives disconnection. After a successful transfer, unplugging clears the verification receipt. Switching to another device keeps the draft and never automatically repeats the previous send. Tests cover three distinct simulated USB devices on both Android versions and a Bluetooth disconnect after a verified write.
+* **Missing readings.** A validated model reply can select only part of a multipart request. Tests check that the phone fills in an unambiguous missing read regardless of which check came first. Separate cases cover USB round-trip questions, exclusions, alternative requests, malformed responses and cancellation. A request to skip a check also applies if the provider is unavailable. Transfer timing questions should never produce a clock or power reading. The phone never calls a second model for this.
+* **Forge and navigation.** The UI tests return to a draft after canceling a connection, review files with the physical menu and reopen active controls from an incomplete QR blueprint. The connection choices fit a 320 dp display at 160% text size. The automated tab tour checks 200 rendered frames in addition to the page, contrast and reduced-motion tests.
+
+## Signed Android build
+
+The signed R8 APK is 1,688,778 bytes, package `dev.dorsal`, version code 14. Android Build Tools 35 verified ZIP alignment and the APK signing schemes. The SHA-256 signing certificate fingerprint remains `4d6bf03d15eb28726c85125e0c0114843c93bb517d30d9aba474e534c572da54`. The file digest is `bc5313a9bf4375f2af375bbaac651925c7a7a57a226f16077a0dcdfc6885a8d4`. The archive contains no Flipper application binaries, device scripts or test server credentials. The only new permission since 0.7.5 is `ACCESS_NETWORK_STATE`. Android asks separately for access to a USB device.
+
+Both Android 8 and 15 emulators accepted an in-place update from the signed 0.7.5 APK with the same first installation time. The 0.7.5 updater was checked against the candidate release notes and public APK. The new updater identifies the same version as current.
+
+### From Settings to a file
+
+Two Android 8 emulators checked update behavior. One installed 0.7.5 on a fresh image, then updated directly to the final 0.7.6 file. Both installed archives matched the corresponding release APKs byte for byte. **Use USB** correctly reported that the emulator lacks USB host support and offered Bluetooth. Retry and Back both worked.
+
+The other Android 8 emulator started with a saved Custom profile. An early build cleared the previous key when the host changed. A local HTTPS test server on port 8080 received no HTTP request before independent comparison of the certificate fingerprint. After approval, Dorsal fetched the list and saved a keyless model. The final build replaced that candidate in place. It kept the saved model and certificate. **Refresh models** returned one model over TLS 1.2 and **Browse models** showed the saved selection.
+
+Forge sent a request for an LG remote named Lounge with just Power to that local server. Its response called `make_blueprint`. Dorsal produced a 120-byte file preview. Returning from the unsupported USB screen restored the unsent draft. **Save blueprint** saved it on the phone.
+
+On Android 15 the first cold launch after the update exceeded the shell’s wait time before the connection page appeared. During the first attempt to edit an address, Android recorded a 5,005 ms input dispatch timeout for Dorsal. The main thread sample was in AndroidX preparing a keyboard animation. CPU pressure was high and Android logged several system app stalls as well. That sample cannot establish the cause. After closing the app, a second cold start completed. Entering the address after the keyboard opened worked. Repeat startup and keyboard entry on an accelerated device before drawing conclusions about phone latency.
+
+For the network test, an isolated Android VPN supplied a test DNS server and a synthetic `.ts.net` search domain. The service only answered test DNS queries. Its test name resolved to the emulator’s loopback, forwarded to a local HTTPS gateway. The test VPN and gateway are separate from the APK. No real tailnet or remote model account was used.
+
+Dorsal took a short-name `/v1/models` URL on port 8080 and offered the full name from the VPN after Android rejected the certificate. Selecting it kept the port and API prefix. The test server logged four TLS handshakes that ended before HTTP, two per name. After independently matching all 32 fingerprint bytes, the automatic retry and **Refresh models** each returned one model over TLS 1.3. Neither sent a key. **Browse 1 model** showed the model ID. Selecting it and using **Save** in the heading returned to Chat.
+
+Forge then used that profile to request the same LG remote. The server returned one `make_blueprint` call over TLS 1.3. The 120-byte `Lounge.ir` preview showed just Power. After **Connect by USB** reported no host support, returning restored the open file preview. **Save blueprint** worked and the saved list showed Lounge.
+
+A further cold start retained the endpoint, model and reviewed certificate. **Refresh models** returned the model again. Stopping the VPN caused a name lookup error and no request reached the gateway. Reinstalling the VPN route in the same Dorsal process and retrying recovered the list. The test covered five successful HTTPS requests on Android 15, including one Forge request. The saved blueprint was still in the list after restart. Android’s event log showed no Dorsal crash or further input timeout in the two subsequent runs.
+
+![Signed Android 8 and Android 15 release screens](docs/android-076.png)
+
+### Local model checks
+
+The opt-in local test used [Qwen3 0.6B](https://huggingface.co/Qwen/Qwen3-0.6B) in Q8_0 with llama.cpp on the CPU, temperature 0 and reasoning off. An earlier build passed 27 of the original 31 checks. On both API routes the model missed the firmware question and returned only the battery for a request that also asked for storage. The team revised the tool descriptions and added a USB connection question on each route.
+
+* **33/33 direct model checks.** After restarting the local server, the final build passed model discovery plus 15 questions and a Forge request on each of Chat Completions and Responses. These checks compare the model’s tool selections directly, before any local completion.
+* **10/10 agent checks.** Five additional phrasings ran on each API route. These include USB request time and a combined firmware and board question. The test counted exactly one model request per question and used simulated device readings. The phone can supply a missing, clearly requested reading.
+* **Private HTTPS.** A separate host test used a simulated VPN resolver, independent certificate comparison and the real local model. Model discovery, the USB connection question and Forge all completed without a provider key.
+
+These results cover one small model and the listed questions. They do not predict tool selection by an arbitrary model or establish compatibility with an individual server.
+
+### Performance measurements
+
+The host JVM timing run repeated four independent operations three times, with 10,000 warm-up iterations and 20,000 samples per operation per run. Values below are medians across the three per-run percentiles. These measure local work only.
+
+| Operation | p50 | p95 |
+| --- | ---: | ---: |
+| Route two checks | 20.8 µs | 104.9 µs |
+| Draft a TV remote | 11.5 µs | 21.1 µs |
+| Decode three replies | 1.2 µs | 2.5 µs |
+| Draw one handheld menu | 6.6 µs | 9.8 µs |
+
+### Display and frame timing
+
+All 282 text and indicator contrast checks passed, 141 per theme. The lowest text ratios were 5.94 to 1 in light mode and 6.54 to 1 in dark mode. Text checks require 4.5 to 1. The checkmark and tab selection indicator require 3 to 1. These are calculated from the theme colors after compositing.
+
+The animated tab test sampled 200 frames. Across the light sequence and five dark pages, the outer margins kept a solid background. Each tab change moved through intermediate positions and settled. In all 10 signed screen captures, the active tab was centered on the intended control and the sampled outer margins were a single color.
+
+The release APK also ran on two software-emulated Android devices with system motion set to 1×. These figures come from the second full tour of all five pages. CPU emulation and software rendering are slow. Missed frames here warrant a physical check. They do not estimate frame rates on a phone.
+
+| Android | Frames | p50 | p95 | Missed deadlines | Idle frames on Updates |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 8 | 32 | 293.87 ms | 847.56 ms | unavailable | 0 in 23.0 s |
+| 15 | 36 | 472.14 ms | 1941.35 ms | 36/36 (100.0%) | 0 in 26.7 s |
+
+Use the [frame timing tool](tools/README.md#android-frame-timing) to repeat the same tour on a phone.
+
+## Field checks still open
+
+| Area | Evidence still needed |
+| --- | --- |
+| Private networking | A phone connected to the actual tailnet, its DNS search domains, the server certificate and the selected model’s tool-calling behavior |
+| USB | A phone with OTG and physical Flipper Zero. Test cable negotiation, Android grant, unplug and reconnect. Verify one new file per format on the SD card. |
+| Firmware and Bluetooth | Pair on stock and Momentum firmware, use the physical keys, check a timed reading, move out of range and reconnect. Confirm installed apps and actual TV compatibility. |
+| Design and performance | TalkBack, OEM keyboards and cutouts, sustained frame pacing, battery and latency on physical phones |
+
+## Previous releases
+
+The following sections record earlier builds. Counts, sizes and field estimates in those sections apply to the named versions only.
+
+## Dorsal 0.7.5 quality review
 
 ## Release checks
 

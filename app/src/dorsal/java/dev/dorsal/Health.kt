@@ -16,7 +16,8 @@ internal data class CheckResult(val task: Task, val text: String, val compact: L
 internal class Health(
     private val query: suspend (Query) -> Map<String, String>,
     private val now: () -> LocalDateTime = LocalDateTime::now,
-    private val tick: () -> Long = System::nanoTime
+    private val tick: () -> Long = System::nanoTime,
+    private val isUsb: Boolean = false
 ) {
     private var power: Map<String, String>? = null
     private var device: Map<String, String>? = null
@@ -91,7 +92,8 @@ internal class Health(
             val start = tick()
             query(Query.PING)
             val latency = ((tick() - start) / 1_000_000).coerceAtLeast(0)
-            CheckResult(task, "Bluetooth connected\n$latency ms round trip", listOf("Ping $latency ms", "Bluetooth connected"))
+            val status = if (isUsb) "USB connected" else "Bluetooth connected"
+            CheckResult(task, "$status\n$latency ms round trip", listOf("Ping $latency ms", status))
         }
         Task.POWER -> {
             val values = read(Query.POWER)

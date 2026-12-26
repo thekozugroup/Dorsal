@@ -11,11 +11,12 @@ import xml.etree.ElementTree as ET
 APP = Path(__file__).resolve().parents[1] / "app"
 GROUPS = {
     "Design": "GroupLayout Launcher Light LightRender QrPreview wire.Display",
-    "UX": "AccessibleControls AssistantDraftUi ForgeJourney ModelPicker PastChatsUi ProviderJourney Ui Updates",
+    "UX": "AccessibleControls AssistantDraftUi ForgeJourney ModelPicker PastChatsUi PrivateServerUi ProviderJourney Ui Updates UsbUi",
     "Capability": ("ApkInstall CardFiles Catalog ForgeDraft ForgeStudio GitHubUpdates Health History PocketForge "
                    "Preferences Report TvRemotes agent.Endpoint agent.ForgeProvider "
-                   "agent.ModelDiscovery agent.PhoneAgent agent.RemotePlanner"),
+                   "agent.ModelDiscovery agent.PhoneAgent agent.RemotePlanner agent.PrivateEndpoint"),
     "Bluetooth": "ForgeTransfer GattHandshake LinkModel MomentumDiscovery Momentum RpcSession wire.Wire",
+    "USB": "UsbHost UsbLink UsbPort",
     "Performance engineering": "LocalTiming MotionPreference",
 }
 GROUP = {f"dev.dorsal.{name}Test": group for group, names in GROUPS.items() for name in names.split()}

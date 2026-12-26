@@ -237,6 +237,26 @@ class ModelPickerTest {
         ui.onNodeWithText("Save settings").assertIsEnabled()
     }
 
+    @Test fun stopSearchKeepsManualIdAndDoesNotRelaunchUntilRefresh() {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        field("API endpoint").performClick().performTextReplacement("$origin/v1")
+        field("Model ID").performClick().performTextReplacement("manual")
+        field("Refresh models").performClick()
+        ui.waitForIdle()
+        assertNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+        ui.onNodeWithContentDescription("Cancel model search").performScrollTo().performClick()
+        ui.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); canceled.get() }
+        settle()
+        assertEquals("manual", value("Model ID"))
+        ui.onNodeWithText("Save").assertIsEnabled()
+        assertEquals(1, server.requestCount)
+        models("available")
+        field("Refresh models").performClick()
+        await("Browse 1 model")
+        assertEquals("manual", value("Model ID"))
+        assertEquals(2, server.requestCount)
+    }
+
     @Test fun incompleteEditsDoNotContactTheServerAndNavigationCancelsAnActiveFetch() {
         field("API endpoint").performClick().performTextReplacement("$origin/typing")
         field("API endpoint").assertIsFocused()

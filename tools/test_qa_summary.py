@@ -16,7 +16,7 @@ class SummaryTest(unittest.TestCase):
         self.xml = self.src / "xml"
         self.xml.mkdir()
         (self.src / "testDorsal").mkdir()
-        for name in ("LightTest", "HealthTest", "RpcSessionTest"):
+        for name in ("LightTest", "HealthTest", "RpcSessionTest", "UsbPortTest"):
             self.source(name)
             self.results(name)
         self.source("UiTest", extra="@Test @Config(sdk = [26, 30])\nfun small() {}")
@@ -49,8 +49,15 @@ class SummaryTest(unittest.TestCase):
     def test_complete_inventory_counts_class_and_method_sdk_variants_once(self):
         text, complete = report(self.src, self.xml)
         self.assertTrue(complete, text)
-        self.assertIn("9/9 across 5 source suites", text)
-        self.assertEqual(text.count("100.0%"), 5)
+        self.assertIn("10/10 across 6 source suites", text)
+        self.assertEqual(text.count("100.0%"), 6)
+
+    def test_bluetooth_cannot_stand_in_for_missing_usb_coverage(self):
+        (self.xml / "UsbPortTest.xml").unlink()
+        self.check_incomplete("missing suite")
+        self.check_incomplete("9/10")
+        (self.src / "testDorsal" / "UsbPortTest.kt").unlink()
+        self.check_incomplete("No source tests for USB")
 
     def test_missing_suite_or_filtered_sdk_never_reduces_the_denominator(self):
         self.results("UiTest", ["ok", "small"])
@@ -58,20 +65,20 @@ class SummaryTest(unittest.TestCase):
         self.check_incomplete("66.7% INCOMPLETE")
         (self.xml / "HealthTest.xml").unlink()
         self.check_incomplete("missing suite")
-        self.check_incomplete("7/9")
+        self.check_incomplete("8/10")
 
     def test_duplicate_cases_empty_suites_and_copied_files_do_not_earn_credit(self):
         self.results("LightTest", ["ok", "ok"])
         self.results("HealthTest", [])
         (self.xml / "copy.xml").write_bytes((self.xml / "RpcSessionTest.xml").read_bytes())
-        for reason in ("duplicate case", "empty suite", "duplicate suite", "6/9"):
+        for reason in ("duplicate case", "empty suite", "duplicate suite", "7/10"):
             self.check_incomplete(reason)
 
     def test_bad_outcomes_and_disagreeing_counts(self):
         for outcome in ("failure", "error", "skipped"):
             self.results("HealthTest", outcome=outcome)
             self.check_incomplete(outcome)
-            self.check_incomplete("8/9")
+            self.check_incomplete("9/10")
         self.results("HealthTest", failures="1")
         self.check_incomplete("inconsistent XML counts")
 

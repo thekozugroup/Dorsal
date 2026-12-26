@@ -158,7 +158,7 @@ internal fun ColumnScope.SavedChat(model: DorsalModel, home: () -> Unit, pair: (
         Primary("Continue chat", Glyph.Chat, model.canSubmit) { if (model.resumeChat()) home() }
     } else if (!model.live) {
         val compact = short && (LocalDensity.current.fontScale > 1.4f || chat.device.length > 20)
-        Primary(if (compact) "Connect" else "Connect ${chat.device}", Glyph.Bluetooth, !model.connecting, pair)
+        Primary(if (compact) "Connect" else "Connect ${chat.device}", Glyph.Flipper, !model.connecting, pair)
     } else Text("Disconnect in Settings, then connect ${chat.device} to continue.", color = detail, fontSize = 14.sp)
     Spacer(Modifier.height(if (short) 6.dp else 14.dp))
 }
@@ -311,7 +311,7 @@ internal fun ColumnScope.Apps(model: DorsalModel, connect: () -> Unit, home: () 
                 Text(when {
                     controls -> "Stop Flipper controls to open an app on the device."
                     model.demo -> "Demo mode previews the request without opening an app."
-                    !model.online -> "Pair a Flipper to open installed apps."
+                    !model.online -> "Connect a Flipper to open installed apps."
                     else -> "Requires a compatible copy on the Flipper’s SD card."
                 }, color = detail)
                 if (linkError) Text("No browser available.", color = MaterialTheme.colorScheme.error)

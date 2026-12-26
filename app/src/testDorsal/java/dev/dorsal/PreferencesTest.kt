@@ -6,6 +6,7 @@ import android.util.Base64
 import androidx.core.content.edit
 import dev.dorsal.agent.AgentSettings
 import dev.dorsal.agent.Provider
+import dev.dorsal.agent.ServerCertificate
 import dev.dorsal.agent.Task
 import org.junit.After
 import org.junit.Assert.*
@@ -93,5 +94,34 @@ class PreferencesTest {
         assertThrows(IllegalArgumentException::class.java) { open().save(custom.copy(endpoint = " ")) }
         assertThrows(IllegalArgumentException::class.java) { open().save(AgentSettings(Provider.OPENAI)) }
         assertEquals(custom, open().load())
+    }
+
+    @Test fun aPrivateCertificateTravelsOnlyWithItsSavedServer() {
+        val url = "https://model-box:8080/v1/chat/completions"
+        val withPin = custom.copy(endpoint = url, certificate = ServerCertificate(url, "4a".repeat(32)))
+        open().save(withPin)
+        assertEquals(withPin, open().load())
+        assertThrows(IllegalArgumentException::class.java) {
+            open().save(withPin.copy(endpoint = url.replace("model-box", "other")))
+        }
+        assertEquals(withPin, open().load())
+        open().save(custom)
+        assertFalse(raw.contains("certificate"))
+        assertEquals(custom, open().load())
+        open().save(withPin)
+        open().save(AgentSettings())
+        assertFalse(raw.contains("certificate"))
+    }
+
+    @Test fun encryptedKeysAreBoundToTheApprovedCertificate() {
+        val url = "https://local-box:8080/v1/chat/completions"
+        val withPin = custom.copy(endpoint = url, key = "demo-token",
+            certificate = ServerCertificate(url, "ab".repeat(32)))
+        open().save(withPin)
+        assertEquals(withPin, open().load())
+        raw.edit(commit = true) { putString("certificate", "cd".repeat(32)) }
+        assertThrows(GeneralSecurityException::class.java) { open().load() }
+        raw.edit(commit = true) { remove("certificate") }
+        assertThrows(GeneralSecurityException::class.java) { open().load() }
     }
 }

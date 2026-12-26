@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import dev.dorsal.agent.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -27,13 +28,16 @@ internal class Preferences(context: Context, private val secret: () -> SecretKey
         val endpoint = if (provider == Provider.CUSTOM)
             requireNotNull(store.getString("endpoint", null)?.takeIf { it.isNotBlank() })
         else ""
-        val settings = AgentSettings(provider, store.getString("model", "")!!, endpoint = endpoint)
+        val certificate = if (provider == Provider.CUSTOM) store.getString("certificate", null)?.let {
+            ServerCertificate(endpoint, it).also { pin -> require(pin.matches(endpoint.toHttpUrl())) }
+        } else null
+        val settings = AgentSettings(provider, store.getString("model", "")!!, endpoint = endpoint, certificate = certificate)
         val encoded = store.getString("secret", null)
         if (provider == Provider.CUSTOM && encoded == null) return settings
         val bytes = Base64.decode(requireNotNull(encoded), Base64.NO_WRAP)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, secret(), GCMParameterSpec(128, bytes, 0, 12))
-        cipher.updateAAD(associatedData(provider, endpoint))
+        cipher.updateAAD(associatedData(provider, endpoint, certificate))
         val key = cipher.doFinal(bytes, 12, bytes.size - 12).decodeToString()
         return settings.copy(key = key)
     }
@@ -41,13 +45,18 @@ internal class Preferences(context: Context, private val secret: () -> SecretKey
     @android.annotation.SuppressLint("UseKtx") // Need commit's return value to show persistence errors.
     fun save(config: AgentSettings) {
         val editor = store.edit().putString("provider", config.provider.name)
-        editor.remove("secret").remove("model").remove("endpoint")
+        editor.remove("secret").remove("model").remove("endpoint").remove("certificate")
+        require(config.certificate == null || config.provider == Provider.CUSTOM)
         if (config.provider != Provider.OFFLINE) {
             val custom = config.provider == Provider.CUSTOM
             val endpoint = if (custom) config.endpoint.trim() else ""
             if (custom) {
                 require(endpoint.isNotEmpty())
                 editor.putString("endpoint", endpoint)
+                config.certificate?.let {
+                    require(it.matches(endpoint.toHttpUrl()))
+                    editor.putString("certificate", it.sha256)
+                }
             }
             require(!config.containsKeyIn(endpoint) && !config.containsKeyIn(config.model))
             editor.putString("model", config.model)
@@ -56,7 +65,7 @@ internal class Preferences(context: Context, private val secret: () -> SecretKey
             } else {
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                 cipher.init(Cipher.ENCRYPT_MODE, secret())
-                cipher.updateAAD(associatedData(config.provider, endpoint))
+                cipher.updateAAD(associatedData(config.provider, endpoint, config.certificate))
                 val ciphertext = cipher.iv + cipher.doFinal(config.key.encodeToByteArray())
                 editor.putString("secret", Base64.encodeToString(ciphertext, Base64.NO_WRAP))
             }
@@ -65,8 +74,9 @@ internal class Preferences(context: Context, private val secret: () -> SecretKey
     }
 
     // Preserve 0.3.0 AAD for fixed providers. Custom keys belong to exactly one endpoint.
-    private fun associatedData(provider: Provider, endpoint: String) =
-        (if (provider == Provider.CUSTOM) provider.name + "\u0000" + endpoint else provider.name).encodeToByteArray()
+    private fun associatedData(provider: Provider, endpoint: String, certificate: ServerCertificate?) =
+        (if (provider == Provider.CUSTOM) provider.name + "\u0000" + endpoint +
+            (certificate?.let { "\u0000" + it.sha256 } ?: "") else provider.name).encodeToByteArray()
 }
 
 private fun providerSecret(): SecretKey {

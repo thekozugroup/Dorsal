@@ -51,6 +51,9 @@ class ModelDiscoveryTest {
             "/custom/v1/" to "/custom/v1/models",
             "/custom/chat/completions" to "/custom/models",
             "/v1/chat/completions/" to "/v1/models",
+            "/v1/chat/completion" to "/v1/models",
+            "/v1/models/" to "/v1/models",
+            "/tenant/v1/models?api-version=2025" to "/tenant/v1/models?api-version=2025",
             "/responses" to "/models",
             "/gateway/v1/responses?api-version=2025-01-01" to "/gateway/v1/models?api-version=2025-01-01"
         )) {
@@ -160,6 +163,17 @@ class ModelDiscoveryTest {
         assertTrue(client.fetch(endpoint, "").hint.contains("large"))
     }
 
+    @Test fun depthLimitCountsJsonContainersAndIgnoresPunctuationInRealIds() = runBlocking {
+        val client = discovery()
+        server.enqueue(MockResponse().setBody("[".repeat(8000) + "]".repeat(8000)))
+        val reply = client.fetch(endpoint, "")
+        assertTrue(reply.ids.isEmpty())
+        assertTrue(reply.hint.contains("model ID"))
+        val id = "[{\"/model#1/it's fine/" + "[".repeat(60)
+        server.enqueue(MockResponse().setBody(org.json.JSONArray().put(id).toString()))
+        assertEquals(listOf(id), client.fetch(endpoint, "").ids)
+    }
+
     @Test fun timeoutAndCancellationTerminateTheLookup() = runBlocking {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         assertTrue(discovery(250).fetch(endpoint, "").hint.contains("timed out"))
@@ -170,4 +184,53 @@ class ModelDiscoveryTest {
         withTimeout(2_000) { job.cancelAndJoin() }
         assertTrue(job.isCancelled)
     }
+
+    @Test fun localGatewaysCanReturnAnArrayModelsOrOpenAIData() = runBlocking {
+        val client = discovery()
+        val expected = listOf("small", "large")
+        for (body in listOf(
+            """["small","large","small"]""",
+            """[{"id":"small"},{"name":"large"}]""",
+            """{"models":[{"name":"small"},{"model":"large","name":"label"}]}""",
+            """{"data":[],"models":["small","large"]}""",
+            """{"data":["small","large","contains-secret",""]}""",
+            "\uFEFF" + """{"data":[{"id":"small"},{"id":"large"}],"models":["wrong"]}"""
+        )) {
+            server.enqueue(MockResponse().setBody(body))
+            assertEquals(body, expected, client.fetch("https://model-box:8080/v1/models", "secret").ids)
+            assertEquals("/v1/models", server.takeRequest().path)
+        }
+        assertTrue(destinations.all { it == "https://model-box:8080/v1/models" })
+    }
+
+    @Test fun listErrorsAndWebLoginPagesHaveDifferentExplanationsWithoutExposingDetails() = runBlocking {
+        val client = discovery()
+        server.enqueue(MockResponse().setBody(" <html>Sign in with private token</html>"))
+        server.enqueue(MockResponse().setBody("""{"models":[]}"""))
+        val first = client.fetch(endpoint, "")
+        assertTrue(first.hint.contains("web page"))
+        assertFalse(first.hint.contains("private"))
+        assertTrue(client.fetch(endpoint, "").hint.contains("no models"))
+    }
+
+    @Test fun onlyAnExactCatalogSlashRedirectCanKeepTheKey() = runBlocking {
+        for (redirect in listOf("/v1/models/", origin() + "/v1/models/")) {
+            server.enqueue(MockResponse().setResponseCode(307).addHeader("Location", redirect))
+            server.enqueue(MockResponse().setBody(payload))
+            assertEquals(2, ModelDiscovery().fetch(origin(), "secret").ids.size)
+            assertEquals("/v1/models", server.takeRequest().path)
+            val req = server.takeRequest()
+            assertEquals("/v1/models/", req.path)
+            assertEquals("Bearer secret", req.getHeader("Authorization"))
+        }
+        for (redirect in listOf("/v1/models/?key=secret", "//other.example/v1/models/", "/login",
+            "/v2/models/", "/bad/../v1/models/", "https://untrusted.example/v1/models/")) {
+            server.enqueue(MockResponse().setResponseCode(308).addHeader("Location", redirect))
+            assertTrue(ModelDiscovery().fetch(origin(), "secret").hint.contains("Redirects"))
+            assertEquals("/v1/models", server.takeRequest().path)
+        }
+        assertEquals(10, server.requestCount)
+    }
+
+    private fun origin() = "http://127.0.0.1:" + server.port
 }

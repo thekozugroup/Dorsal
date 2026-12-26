@@ -52,11 +52,22 @@ internal fun DorsalApp(model: DorsalModel) {
         model.draft = ""
         navigate(if (tab == Page.SETTINGS || tab == Page.FORGE) tab else Page.HOME)
     }
-    fun find() { page = Page.DEVICE; scan() }
+    fun devicePage() { page = Page.DEVICE }
+    fun find() {
+        if (model.live || model.connecting) return
+        if (model.isUsb) model.disconnect()
+        devicePage()
+        scan()
+    }
+    fun usb() {
+        if (model.live || model.connecting) return
+        devicePage()
+        model.connectUsb()
+    }
     fun checkHealth() {
         if (!model.live) {
             checkAfterPairing = true
-            if (model.connecting) page = Page.DEVICE else find()
+            devicePage()
             return
         }
         checkAfterPairing = false
@@ -121,19 +132,18 @@ internal fun DorsalApp(model: DorsalModel) {
         Viewport { scrollDock ->
             Pages(page) { shown ->
                 if (shown == Page.HOME) {
-                    if (!keyboard || !model.live) Header(model, { page = Page.DEVICE }, ::fresh)
+                    if (!keyboard || !model.live) Header(model, ::devicePage, ::fresh, ::usb)
                     when {
                         model.live -> state.SaveableStateProvider(shown.name) {
                             Conversation(model, model.draft, { model.draft = it },
                                 { page = Page.TOOLS }, ::leave, ::display, ::forgeChat)
                         }
                         model.connecting || model.status is ConnectionState.Error ->
-                            DevicePage(model, ::find, ::leave, ::display)
+                            DevicePage(model, ::find, ::usb, ::leave, ::display)
                         else -> Pairing(::find) { model.sample(true) }
                     }
                 } else {
                     val title = when (shown) {
-                        Page.SETTINGS -> "Settings"
                         Page.HISTORY -> "Chats"
                         Page.FORGE -> if (model.forge.draft == null) "Forge" else "Blueprint"
                         Page.SAVED -> "Saved chat"
@@ -149,7 +159,7 @@ internal fun DorsalApp(model: DorsalModel) {
                     val searching = shown == Page.APPS || shown == Page.HISTORY
                     // Keep the field in the same composition when the IME opens.
                     val compactSearch = searching && windowHeight < 540.dp
-                    if (shown != Page.FORGE && !compactSearch && !(keyboard && searching)) Row(Modifier.fillMaxWidth()
+                    if (shown != Page.FORGE && shown != Page.SETTINGS && !compactSearch && !(keyboard && searching)) Row(Modifier.fillMaxWidth()
                         .heightIn(min = if (short) 56.dp else 72.dp).padding(vertical = if (short) 4.dp else 8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         if (nested) Round(Glyph.Back, "Go back", ::back)
@@ -161,19 +171,19 @@ internal fun DorsalApp(model: DorsalModel) {
                     }
                     state.SaveableStateProvider(shown.name) {
                         when (shown) {
-                            Page.DEVICE -> DevicePage(model, ::find, ::leave, ::display)
+                            Page.DEVICE -> DevicePage(model, ::find, ::usb, if (model.live) ::leave else ::back, ::display)
                             Page.SETTINGS -> Settings(model, { if (page == Page.SETTINGS) home() }, ::find,
-                                { page = Page.DEVICE }, ::checkHealth, { navigate(Page.HISTORY) }, ::leave,
-                                { page = Page.UPDATES }, active = page == Page.SETTINGS)
+                                ::devicePage, ::checkHealth, { navigate(Page.HISTORY) }, ::leave,
+                                { page = Page.UPDATES }, active = page == Page.SETTINGS, usb = ::usb)
                             Page.UPDATES -> Updates(model.updates)
                             Page.TOOLS -> Tools(model, ::home)
                             Page.DISPLAY -> DisplayPage(model, ::home)
                             Page.HISTORY -> Chats(model, { page = Page.SAVED }, ::home, compactSearch) {
                                 HistoryActions(model, shown, ::fresh, ::back)
                             }
-                            Page.SAVED -> SavedChat(model, ::home, ::find)
-                            Page.APPS -> Apps(model, ::find, ::home, ::display, compactSearch) { page = Page.DEVICE }
-                            Page.FORGE -> ForgePage(model, ::find, ::display, active = page == Page.FORGE)
+                            Page.SAVED -> SavedChat(model, ::home, ::devicePage)
+                            Page.APPS -> Apps(model, ::devicePage, ::home, ::display, compactSearch, ::devicePage)
+                            Page.FORGE -> ForgePage(model, ::find, ::usb, ::display, active = page == Page.FORGE)
                             Page.HEALTH -> HealthPage(model, checkRequested, ::home)
                             else -> Unit
                         }
@@ -256,7 +266,7 @@ private fun ColumnScope.Dock(tab: Page, scroll: Boolean, select: (Page) -> Unit)
 }
 
 @Composable
-private fun Header(model: DorsalModel, device: () -> Unit, newChat: () -> Unit) {
+private fun Header(model: DorsalModel, device: () -> Unit, newChat: () -> Unit, usb: () -> Unit) {
     val short = windowHeight < 440.dp
     Row(Modifier.fillMaxWidth().padding(vertical = if (short) 0.dp else 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -270,7 +280,11 @@ private fun Header(model: DorsalModel, device: () -> Unit, newChat: () -> Unit) 
             Column(Modifier.weight(1f, fill = false).padding(end = 4.dp)) {
                 Text("Dorsal", Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold,
                     fontSize = 23.sp, lineHeight = 28.sp)
-                if (model.live) Text(if (model.demo) "Demo · sample data" else model.current?.name ?: "Connected",
+                if (model.live) Text(when {
+                    model.demo -> "Demo · sample data"
+                    model.isUsb -> "USB · ${model.current?.name ?: "Connected"}"
+                    else -> model.current?.name ?: "Connected"
+                },
                     fontSize = 13.sp, color = detail, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             if (model.live) Mark(Glyph.Next, detail, 16.dp)
@@ -278,6 +292,9 @@ private fun Header(model: DorsalModel, device: () -> Unit, newChat: () -> Unit) 
         if (model.live && model.messages.isNotEmpty()) {
             Spacer(Modifier.width(10.dp))
             Round(Glyph.New, "New chat", newChat, enabled = model.canSubmit)
+        } else if (!model.live && !model.connecting && model.status !is ConnectionState.Error) {
+            Spacer(Modifier.width(8.dp))
+            UsbShortcut(usb)
         }
     }
     if (model.book.saveError.isNotEmpty()) Text(model.book.saveError, color = MaterialTheme.colorScheme.error)
@@ -356,7 +373,7 @@ private fun PairingActions(scan: () -> Unit, demo: () -> Unit, legacy: Boolean, 
 }
 
 @Composable
-private fun DevicePage(model: DorsalModel, scan: () -> Unit, leave: () -> Unit, display: () -> Unit) {
+private fun DevicePage(model: DorsalModel, scan: () -> Unit, usb: () -> Unit, leave: () -> Unit, display: () -> Unit) {
     val context = LocalContext.current
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 16.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -368,8 +385,8 @@ private fun DevicePage(model: DorsalModel, scan: () -> Unit, leave: () -> Unit, 
                             fontWeight = FontWeight.SemiBold, fontSize = 21.sp)
                         if (model.demo) Text("Sample data only. Try the controls or ask Dorsal a question offline.", color = detail)
                         else {
-                            Text("Connected over Bluetooth", color = detail)
-                            momentumLabel(model.readings?.software)?.let { Text(it, color = detail) }
+                            Text(if (model.isUsb) "Connected over USB" else "Connected over Bluetooth", color = detail)
+                            model.momentum?.let { Text(it, color = detail) }
                             if (model.protocol.isNotBlank()) Text("RPC ${model.protocol}", color = detail)
                             Text(model.report.summary, color = detail)
                             Text("Setup took ${model.report.durationMs} ms", color = detail)
@@ -386,9 +403,12 @@ private fun DevicePage(model: DorsalModel, scan: () -> Unit, leave: () -> Unit, 
                     Text(if (model.demo) "Exit demo" else "Disconnect", color = MaterialTheme.colorScheme.error)
                 }
             }
+        } else if (model.status == ConnectionState.Disconnected && model.devices.isEmpty() && model.notice.isBlank()) {
+            item { ConnectionOptions(scan, usb) }
         } else {
             item {
                 val title = when {
+                    model.isUsb -> if (model.connecting) "Connecting by USB" else "USB connection failed"
                     model.connecting -> model.current?.name ?: "Connecting"
                     model.scanning -> "Looking for your Flipper"
                     model.status is ConnectionState.Error -> "Couldn’t connect"
@@ -397,20 +417,31 @@ private fun DevicePage(model: DorsalModel, scan: () -> Unit, leave: () -> Unit, 
                 }
                 Text(title, fontWeight = FontWeight.SemiBold, fontSize = 25.sp, lineHeight = 32.sp)
                 Spacer(Modifier.height(8.dp))
-                Text(model.notice.ifBlank { "On your Flipper, open Settings → Bluetooth and turn it on. Close any other Flipper apps." },
+                Text(model.notice.ifBlank {
+                    if (model.isUsb) "Connect your Flipper with a USB data cable and allow access in Android."
+                    else "On your Flipper, open Settings → Bluetooth and turn it on. Close any other Flipper apps."
+                },
                     Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = detail)
-                if (model.scanning || (!model.connecting && model.devices.isEmpty() && model.remedy == Remedy.NONE))
+                if (!model.isUsb && (model.scanning || (!model.connecting && model.devices.isEmpty() && model.remedy == Remedy.NONE)))
                     Text("On Momentum, look for the custom name you set on your Flipper.", Modifier.padding(top = 10.dp),
                         color = detail, fontSize = 14.sp, lineHeight = 20.sp)
                 if (model.connecting || model.scanning) LinearProgressIndicator(
                     Modifier.fillMaxWidth().padding(top = 20.dp), color = accent, trackColor = mist)
             }
-            if (model.remedy != Remedy.NONE) item {
+            if (!model.isUsb && model.remedy != Remedy.NONE) item {
                 Primary("Open settings") { context.openSettings(model.remedy) }
             }
             if (model.connecting) item {
                 Secondary(leave, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Cancel connection") }
+            } else if (model.isUsb) {
+                item { Primary("Try USB again", Glyph.Usb, action = usb) }
+                item {
+                    Secondary(scan, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Scan for devices") }
+                    FrostButton(leave, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Back to setup", color = accent) }
+                }
             } else {
+                // Keep the cable option in place as nearby devices appear.
+                item { Group { UsbOption(usb) } }
                 if (model.devices.isNotEmpty()) item {
                     Group {
                         model.devices.forEach { device ->
@@ -468,7 +499,8 @@ internal val Task.question get() = when (this) {
 private fun Tools(model: DorsalModel, home: () -> Unit) {
     fun run(task: Task) {
         if (!model.canSubmit) return
-        model.ask(task.question, listOf(task))
+        val question = if (model.isUsb && task == Task.LINK) "Test the USB connection" else task.question
+        model.ask(question, listOf(task))
         home()
     }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 16.dp)) {
@@ -487,7 +519,8 @@ private fun Tools(model: DorsalModel, home: () -> Unit) {
         Spacer(Modifier.height(16.dp))
         Group {
             Task.checks.forEach { task ->
-                Option(task.icon, task.title, runNow = true) { run(task) }
+                val icon = if (model.isUsb && task == Task.LINK) Glyph.Usb else task.icon
+                Option(icon, task.title, runNow = true) { run(task) }
             }
         }
     }

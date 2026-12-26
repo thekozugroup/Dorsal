@@ -30,9 +30,14 @@ internal abstract class LinkModel(private val app: Application) : AndroidViewMod
     private var scanner: BluetoothLeScanner? = null
     private var callback: ScanCallback? = null
     private var timeout: Job? = null
+    private var scanPermissionPending = false
     private var session: Job? = null
     private var active: Gatt? = null
+    private var cable: Cable? = null
     private val paired = mutableSetOf<String>()
+    // Retain the selected transport on failure so Retry opens the same flow.
+    var isUsb by mutableStateOf(false)
+        private set
     var status by mutableStateOf<ConnectionState>(ConnectionState.Disconnected)
         private set
     var devices by mutableStateOf(listOf<FlipperDevice>())
@@ -54,7 +59,26 @@ internal abstract class LinkModel(private val app: Application) : AndroidViewMod
     val scanning get() = status == ConnectionState.Scanning
 
     fun isPaired(address: String) = address in paired
+
+    fun requestScan(askPermission: () -> Unit) {
+        if (online || connecting || scanning || scanPermissionPending) return
+        if (app.mayScan()) return scan()
+        scanPermissionPending = true
+        askPermission()
+    }
+
+    fun scanPermissionResult() {
+        // The USB prompt or a manual disconnect supersedes a pending Bluetooth
+        // prompt, even when the USB attempt has already ended.
+        if (!scanPermissionPending) return
+        scanPermissionPending = false
+        scan() // Recheck Android's current grant in available().
+    }
+
     fun denied() {
+        // A Bluetooth permission result can arrive after a cable has taken over.
+        if (isUsb && (connecting || online)) return
+        isUsb = false
         val permission = if (Build.VERSION.SDK_INT <= 30) "Location" else "Nearby devices"
         fail("Allow $permission access in Settings to find your Flipper.", Remedy.PERMISSIONS)
     }
@@ -77,6 +101,8 @@ internal abstract class LinkModel(private val app: Application) : AndroidViewMod
 
     fun scan() {
         if (online || connecting || scanning) return
+        scanPermissionPending = false
+        isUsb = false
         try {
             val radio = available() ?: return
             if (Build.VERSION.SDK_INT <= 30) {
@@ -154,6 +180,8 @@ internal abstract class LinkModel(private val app: Application) : AndroidViewMod
 
     fun connect(item: FlipperDevice) {
         if (connecting || online) return
+        scanPermissionPending = false
+        isUsb = false
         stopScan()
         val target = try { available()?.getRemoteDevice(item.address) ?: return }
             catch (_: SecurityException) { return denied() }
@@ -224,6 +252,78 @@ internal abstract class LinkModel(private val app: Application) : AndroidViewMod
         }
     }
 
+    // The USB implementation and RPC codec belong to the Dorsal flavor. Both links
+    // use the same session slot, UI states and teardown, including on ViewModel clear.
+    protected class Cable(
+        val device: FlipperDevice,
+        val prepare: suspend () -> Readings,
+        val read: suspend () -> Readings,
+        val awaitClosed: suspend () -> String,
+        val close: () -> Unit
+    )
+
+    protected fun connectCable(open: suspend () -> Cable) {
+        if (online || connecting) return
+        scanPermissionPending = false
+        stopScan()
+        devices = emptyList()
+        current = null
+        remedy = Remedy.NONE
+        isUsb = true
+        notice = "Allow USB access to your Flipper when Android asks."
+        status = ConnectionState.Connecting("Flipper Zero")
+        // Assign the owner before opening. A denied request or missing cable can
+        // finish immediately, and a late result must never replace a newer session.
+        val owner = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            var opened: Cable? = null
+            val reason = try {
+                val link = open()
+                opened = link
+                ensureActive()
+                cable = link
+                current = link.device
+                notice = "Checking the USB connection…"
+                val start = android.os.SystemClock.elapsedRealtime()
+                val snapshot = link.prepare()
+                ensureActive()
+                readings = snapshot
+                updateReport(start, android.os.SystemClock.elapsedRealtime())
+                notice = ""
+                status = ConnectionState.Connected(link.device.name)
+                link.awaitClosed()
+            } catch (_: TimeoutCancellationException) {
+                "USB timed out. Check the data cable and unlock your Flipper."
+            } catch (_: CancellationException) {
+                ensureActive()
+                "USB access cancelled. Try connecting again."
+            } catch (_: SecurityException) {
+                "USB access denied. Reconnect and allow access in Android."
+            } catch (error: LinkError) {
+                when (val hint = error.message) {
+                    "Device timed out" -> "USB timed out. Check the data cable and unlock your Flipper."
+                    "Link closed", null -> "USB disconnected. Check the cable."
+                    else -> hint
+                }
+            } catch (_: Exception) {
+                "Couldn’t connect over USB. Close other Flipper apps and check the data cable."
+            } finally {
+                // Closing must also release a device returned by an obsolete prompt.
+                if (session === coroutineContext.job) {
+                    cable = null
+                    if (opened != null) resetLive()
+                    current = null
+                }
+                opened?.let { it.close() }
+            }
+            if (session === coroutineContext.job && isActive) {
+                session = null
+                fail(reason)
+            }
+        }
+        session = owner
+        owner.start()
+    }
+
     @Suppress("DEPRECATION")
     private suspend fun pair(target: BluetoothDevice): Boolean {
         val done = CompletableDeferred<Boolean>()
@@ -255,8 +355,10 @@ internal abstract class LinkModel(private val app: Application) : AndroidViewMod
 
     private fun updateReport(start: Long, end: Long) {
         report = ConnectionDiagnosticsReport(start, end, listOf(
-            ConnectionCheckResult("Pairing", ConnectionCheckLevel.PASS, "Paired"),
-            ConnectionCheckResult("Bluetooth", ConnectionCheckLevel.PASS, "Service discovered", end - start),
+            if (isUsb) ConnectionCheckResult("USB access", ConnectionCheckLevel.PASS, "Allowed")
+                else ConnectionCheckResult("Pairing", ConnectionCheckLevel.PASS, "Paired"),
+            if (isUsb) ConnectionCheckResult("USB", ConnectionCheckLevel.PASS, "Flipper responded", end - start)
+                else ConnectionCheckResult("Bluetooth", ConnectionCheckLevel.PASS, "Service discovered", end - start),
             ConnectionCheckResult("Battery", if (readings?.battery == null) ConnectionCheckLevel.WARN else ConnectionCheckLevel.PASS,
                 readings?.battery?.let { "$it%" } ?: "Unavailable")
         ))
@@ -275,19 +377,25 @@ internal abstract class LinkModel(private val app: Application) : AndroidViewMod
     protected open fun onLost() {}
 
     fun refresh() {
-        val link = active ?: return
+        val link = active
+        val usb = cable
+        if (link == null && usb == null) return
         if (!online || refreshing) return
+        fun currentLink() = link === active && usb === cable
         refreshing = true
         viewModelScope.launch {
             try {
                 val start = android.os.SystemClock.elapsedRealtime()
-                val refreshed = link.readings()
-                if (active === link) {
+                val refreshed = if (usb != null) usb.read() else requireNotNull(link).readings()
+                if (currentLink()) {
                     readings = refreshed
                     updateReport(start, android.os.SystemClock.elapsedRealtime())
                 }
-            } catch (_: Exception) { link.close("Refresh interrupted") }
-            finally { if (active === link) refreshing = false }
+            } catch (_: Exception) {
+                if (currentLink()) {
+                    if (usb != null) usb.close() else link?.close("Refresh interrupted")
+                }
+            } finally { if (currentLink()) refreshing = false }
         }
     }
 
@@ -299,15 +407,23 @@ internal abstract class LinkModel(private val app: Application) : AndroidViewMod
     }
 
     fun disconnect() {
+        scanPermissionPending = false
         stopScan()
         // Cancelling on Main can enter the session's finally block synchronously. Detach
         // first so a manual stop delivers onLost exactly once.
         val old = active
+        val oldCable = cable
         active = null
-        session?.cancel()
+        cable = null
+        val oldSession = session
         session = null
+        oldSession?.cancel()
+        // Native reads and writes can still be completing when the job is cancelled.
+        // Closing is idempotent, and asks the USB reader to release its handle now.
+        oldCable?.let { it.close() }
         old?.close()
         resetLive()
+        isUsb = false
         status = ConnectionState.Disconnected
         notice = ""
         current = null

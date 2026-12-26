@@ -8,7 +8,7 @@ object Display {
     const val ROWS = 4
     const val CHARS = 20
 
-    fun menu(items: List<String>, selected: Int): ByteArray {
+    fun menu(items: List<String>, selected: Int, hint: String? = null): ByteArray {
         require(selected in items.indices) { "Pick an available device check" }
         val page = Page()
         page.brand()
@@ -24,7 +24,7 @@ object Display {
             }
             page.text(8, top + 1, items[index], inverted = index == selected)
         }
-        page.text(1, 55, "↑↓ Move  OK Run  Back")
+        page.text(1, 55, hint ?: "↑↓ Move  OK Run  Back")
         return page.data
     }
 

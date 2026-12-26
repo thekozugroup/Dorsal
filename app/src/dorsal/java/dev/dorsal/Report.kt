@@ -12,7 +12,7 @@ internal class HealthReport private constructor(val path: String, val text: Stri
     companion object {
         private val stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.ROOT)
 
-        suspend fun collect(rpc: RpcSession, checkpoint: () -> Unit = {}): HealthReport? {
+        suspend fun collect(rpc: RpcSession, checkpoint: () -> Unit = {}, isUsb: Boolean = false): HealthReport? {
             suspend fun read(query: Query): Map<String, String> {
                 checkpoint()
                 return rpc.query(query)
@@ -22,7 +22,7 @@ internal class HealthReport private constructor(val path: String, val text: Stri
             val total = storage["total"]?.toLongOrNull() ?: return null
             if (total <= 0 || free !in 0..total) return null
 
-            val summary = Health(query = { query ->
+            val summary = Health(isUsb = isUsb, query = { query ->
                 if (query == Query.EXTERNAL) storage else read(query)
             }).check(Task.SUMMARY)
             val time = LocalDateTime.now().withNano(0)
@@ -38,11 +38,11 @@ internal class HealthReport private constructor(val path: String, val text: Stri
     }
 }
 
-internal suspend fun saveReport(rpc: RpcSession, checkpoint: () -> Unit = {}): CheckResult {
+internal suspend fun saveReport(rpc: RpcSession, checkpoint: () -> Unit = {}, isUsb: Boolean = false): CheckResult {
     fun result(message: String, vararg lines: String) = CheckResult(Task.SAVE_REPORT, message, lines.toList())
     fun noCard() = result("SD card unavailable. Insert a ready SD card in your Flipper.", "SD card unavailable")
     return try {
-        val report = HealthReport.collect(rpc, checkpoint) ?: return noCard()
+        val report = HealthReport.collect(rpc, checkpoint, isUsb) ?: return noCard()
         if (report.free < report.text.encodeToByteArray().size) {
             result("There isn’t enough free space on your Flipper’s SD card.", "SD card full")
         } else if (!rpc.createReport(report, checkpoint)) {

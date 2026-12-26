@@ -18,7 +18,6 @@ import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
-import org.json.JSONTokener
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.TimeUnit
@@ -26,7 +25,7 @@ import kotlin.coroutines.resumeWithException
 
 internal class PlanningFailure(val hint: String, val canUseLocal: Boolean = true) : Exception()
 
-internal class RemotePlanner(client: OkHttpClient? = null) {
+internal class RemotePlanner(client: OkHttpClient? = null, private val network: PrivateNetwork? = null) {
     // Offline use never initializes the HTTP stack.
     private val http by lazy {
         (client?.newBuilder() ?: OkHttpClient.Builder())
@@ -45,7 +44,7 @@ internal class RemotePlanner(client: OkHttpClient? = null) {
             val call = calls.singleOrNull() ?: invalidReply()
             if (call.opt("name") != "make_blueprint") invalidReply()
             val arguments = call.opt("arguments") as? String ?: invalidReply()
-            val json = JSONTokener(arguments)
+            val json = providerJson(arguments)
             val fields = json.nextValue() as? JSONObject ?: invalidReply()
             if (json.nextClean() != '\u0000' || fields.length() != 5) invalidReply()
             val draft = try { ForgeDraft.fromJson(fields) }
@@ -97,12 +96,17 @@ internal class RemotePlanner(client: OkHttpClient? = null) {
                 .toRequestBody("application/json".toMediaType()))
             .build()
         try {
-            val client = if (!target.isHttps) http.newBuilder().proxy(java.net.Proxy.NO_PROXY).build() else http
+            val client = if (provider == Provider.CUSTOM)
+                target.route(network).client(http, settings.certificate, inference = true) else http
             decodeCalls(decode(client.newCall(request).readReply(provider), responses))
         } catch (_: InterruptedIOException) {
             throw PlanningFailure("${provider.title} timed out.")
-        } catch (_: IOException) {
+        } catch (error: IOException) {
+            if (provider == Provider.CUSTOM) throw PlanningFailure(
+                error.endpointHint(target.isPrivateEndpoint, settings.certificate != null, lookup = false))
             throw PlanningFailure("Couldn’t reach ${provider.title}.")
+        } catch (_: SecurityException) {
+            throw PlanningFailure("Android blocked this connection. Check network access in Settings.")
         } catch (_: JSONException) {
             invalidReply()
         }
@@ -201,7 +205,7 @@ private fun invalidReply(): Nothing =
 
 /** Validate the entire batch before calling any device code. Never render model text. */
 private fun decode(reply: String, responses: Boolean): List<JSONObject> {
-    val json = JSONTokener(reply)
+    val json = providerJson(reply)
     val root = json.nextValue() as? JSONObject ?: invalidReply()
     if (json.nextClean() != '\u0000' || !root.isNull("error")) invalidReply()
     if (responses) return decodeResponses(root)

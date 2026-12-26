@@ -234,10 +234,112 @@ class RemotePlannerTest {
         assertTrue(reads.isEmpty())
     }
 
+    @Test fun oneResponseCanCompleteBothExplicitReadingsInEitherOrder() = runBlocking {
+        val question = "Can you check the Flipper’s firmware and the board revision?"
+        for (selected in listOf(Task.FIRMWARE, Task.HARDWARE)) {
+            server.enqueue(MockResponse().setBody(reply(call(selected.name.lowercase()))))
+            agent.ask(question, settings, ::read)
+            assertEquals(selected, reads.first())
+            assertEquals(setOf(Task.HARDWARE, Task.FIRMWARE), reads.toSet())
+            assertEquals(2, reads.size)
+            reads.clear()
+        }
+        server.enqueue(MockResponse().setBody(reply(call("battery"))))
+        agent.ask("Check my Flipper's battery and free SD card space.", settings, ::read)
+        assertEquals(listOf(Task.BATTERY, Task.STORAGE), reads)
+        reads.clear()
+        server.enqueue(MockResponse().setBody(reply(call("link"))))
+        agent.ask("Is the USB cable connected and is my Flipper charging?", settings, ::read)
+        assertEquals(listOf(Task.LINK, Task.BATTERY), reads)
+        reads.clear()
+        server.enqueue(MockResponse().setBody(reply(call("hardware"))))
+        agent.ask("Which firmware is installed and what’s the board revision?", settings, ::read)
+        assertEquals(listOf(Task.HARDWARE, Task.FIRMWARE), reads)
+        assertEquals(5, server.requestCount)
+    }
+
+    @Test fun anEmptyResultCanRecoverALinkTimingRequestWithoutAnotherModelCall() = runBlocking {
+        val timing = listOf("How long does a request over USB take?", "Bluetooth latency?", "Ping the cable.",
+            "Test the USB connection.", "USB round-trip time", "USB ping time?")
+        val other = listOf("How long does charging over USB take?", "Don't ping the Flipper.",
+            "How long does setup take?", "What is USB?", "USB or battery?", "Hello",
+            "How long does a USB file transfer take?", "Measure USB throughput")
+        for (question in timing + other) {
+            server.enqueue(MockResponse().setBody(reply(finish = "stop")))
+            agent.ask(question, settings, ::read)
+            assertEquals(question, if (question in timing) listOf(Task.LINK) else emptyList<Task>(), reads)
+            reads.clear()
+        }
+        assertEquals(timing.size + other.size, server.requestCount)
+    }
+
+    @Test fun emptyProviderResultRecoversOneDirectReadButSkipsUnclearOrUnrelatedText() = runBlocking {
+        val samples = mapOf(
+            "Which firmware version is installed?" to Task.FIRMWARE,
+            "What firmware version am I running?" to Task.FIRMWARE,
+            "How much space is left?" to Task.STORAGE,
+            "Is it charging?" to Task.BATTERY,
+            "Is the cable working?" to Task.LINK,
+            "Check my clock" to Task.CLOCK,
+            "What is firmware?" to null,
+            "My battery is new" to null,
+            "Do not check whether the screen is locked" to null,
+            "Are both the clock and the battery working?" to null,
+            "Check my Flipper" to null
+        )
+        for ((question, expected) in samples) {
+            server.enqueue(MockResponse().setBody(reply(finish = "stop")))
+            agent.ask(question, settings, ::read)
+            assertEquals(question, listOfNotNull(expected), reads)
+            reads.clear()
+        }
+        assertEquals(samples.size, server.requestCount)
+    }
+
+    @Test fun exclusionsAndTransferQuestionsSurviveOutagesAndWrongToolGuesses() = runBlocking {
+        val questions = listOf("Don't ping the Flipper", "Check current USB throughput",
+            "Measure USB transfer time", "How long does a USB transfer on my Flipper take?",
+            "How long does it take to charge over USB?")
+        for (question in questions) {
+            for (response in listOf(MockResponse().setResponseCode(503),
+                MockResponse().setBody(reply(finish = "stop")),
+                MockResponse().setBody(reply(call("link"), call("clock"), call("power"))))) {
+                server.enqueue(response)
+                agent.ask(question, settings, ::read)
+                assertTrue(question, reads.isEmpty())
+            }
+        }
+        for (response in listOf(MockResponse().setResponseCode(503),
+            MockResponse().setBody(reply(call("firmware"), call("battery"))))) {
+            server.enqueue(response)
+            agent.ask("Check firmware and skip the battery", settings, ::read)
+            assertEquals(listOf(Task.FIRMWARE), reads)
+            reads.clear()
+        }
+        assertEquals(3 * questions.size + 2, server.requestCount)
+    }
+
+    @Test fun ambiguousOrExcludedReadingsAreNeverAddedToAPlan() = runBlocking {
+        val questions = listOf("Check firmware and not the board revision", "Check firmware and skip the battery",
+            "Show firmware or storage", "Check firmware and sync the clock", "Check firmware and find my phone",
+            "Check firmware and USB battery", "Check the clock and battery", "I updated firmware and the clock")
+        for (question in questions) {
+            server.enqueue(MockResponse().setBody(reply(call("firmware"))))
+            agent.ask(question, settings, ::read)
+            assertEquals(question, listOf(Task.FIRMWARE), reads)
+            reads.clear()
+        }
+        server.enqueue(MockResponse().setBody(reply(call("firmware"), call("unknown"))))
+        assertTrue(agent.ask("Check firmware and storage", settings, ::read).contains("No checks ran"))
+        assertTrue(reads.isEmpty())
+        assertEquals(questions.size + 1, server.requestCount)
+    }
+
     @Test fun malformedBatchesAreRejectedBeforeTheFirstRead() = runBlocking {
         val valid = call("battery")
         listOf(
             "this is not JSON", "{}", reply(), reply(valid) + "junk",
+            "[".repeat(4_000) + "]".repeat(4_000),
             reply(valid, call("unknown")), reply(valid, call("link", "battery")),
             reply(valid, call("link", args = """{"value":"one"}""")),
             reply(valid, call("link", args = "{} false")),

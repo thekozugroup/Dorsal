@@ -17,7 +17,9 @@ data class AgentSettings(
     val provider: Provider = Provider.OFFLINE,
     val model: String = "",
     val key: String = "",
-    val endpoint: String = ""
+    val endpoint: String = "",
+    // A private certificate is valid only for the exact approved endpoint.
+    val certificate: ServerCertificate? = null
 ) {
     override fun toString() = "AgentSettings(provider=$provider)"
 }
@@ -26,9 +28,9 @@ enum class Task(val title: String, internal val description: String = "") {
     SUMMARY("Device summary", "Read all five checks for a general health report."),
     BATTERY("Battery", "Read battery level and charging status."),
     STORAGE("Storage", "Check remaining space on the SD card."),
-    FIRMWARE("Firmware", "Read the installed firmware version and build date."),
+    FIRMWARE("Firmware", "Read the installed firmware version."),
     CLOCK("Clock", "Read the device date and time."),
-    LINK("Connection", "Check Bluetooth connection and response time."),
+    LINK("Connection", "Check connection and response time."),
     POWER("Power details", "Read current, voltage and rated, remaining and full battery capacities."),
     HARDWARE("Hardware", "Read the device model, board revision, hardware target and firmware API version."),
     STATUS("Device status", "Check whether the desktop is locked and if an app is running."),
@@ -67,7 +69,7 @@ class PhoneAgent internal constructor(private val planner: RemotePlanner) {
             shortcut != null -> listOf(shortcut)
             settings.provider == Provider.OFFLINE -> localTasks(text)
             else -> try {
-                planner.select(text, settings)
+                completeReadings(text, planner.select(text, settings))
             } catch (failure: PlanningFailure) {
                 if (!failure.canUseLocal) return failure.hint
                 val local = localTasks(text)
@@ -103,7 +105,7 @@ class PhoneAgent internal constructor(private val planner: RemotePlanner) {
     }
 }
 
-private const val HELP = "Ask about battery, SD card space, firmware, time or Bluetooth. " +
+private const val HELP = "Ask about battery, SD card space, firmware, time or the connection. " +
     "Try “Check my Flipper” for a full report. Local commands include “Find my phone”, " +
     "“Find my Flipper”, “Save report” and “Sync the clock”."
 
@@ -141,7 +143,7 @@ private val phrases = mapOf(
     Task.STORAGE to "space storage sd microsd disk memory room",
     Task.FIRMWARE to "firmware fw software version build",
     Task.CLOCK to "clock date time drift timezone",
-    Task.LINK to "link bluetooth ble connected connectivity connection paired pairing ping latency",
+    Task.LINK to "link bluetooth ble usb otg cable wired connected connectivity connection paired pairing ping latency",
     Task.POWER to "voltage ma mah milliamps amperage amps wattage",
     Task.HARDWARE to "hardware board revision target chipset",
     Task.STATUS to "locked running busy desktop",
@@ -151,15 +153,72 @@ private val summaryTerms = setOf(
     "summary", "status", "health", "overview", "diagnostic", "diagnostics", "report", "everything"
 )
 
+private val readCommand = Regex("""^(check|test|show|read|list|get|display|measure|give me)\b""")
+private val splitReadings = Regex("""\s+(?:and|plus|&)\s+""")
+private val exclusion = Regex(
+    """\b(?:no|not|never|without|skip|ignore|omit|avoid|except|exclude|instead|\w+n['’]t)\b"""
+)
+private val restrictedRequest = Regex("""\b(?:only|or|sync|save|find|open|launch)\b""")
+private val unsupportedTiming = Regex("""\b(?:throughput|how long\b.*\b(?:charge|charging|setup))\b""")
+private val transfer = Regex("""\b(?:transfers?|transferring)\b""")
+private val transferTiming = Regex("""\b(?:time|timing|speed|rate|duration|latency|long|fast|slow|measure)\b""")
+private val timingPhrase = Regex("""\b(?:response[ -]time|(?:round[ -]trip|ping)(?:[ -]time)?)\b""")
+private val latencyRequest = Regex("""\b(?:latency|how long\b.*\b(?:request|reply|command|response)\b.*\btake)\b""")
+private val stateQuestion = Regex(
+    """^(?:which|what|how much|how many|is|are)\b.*\b(?:installed|running|free|left|remaining|connected|charging|locked|working)\b"""
+)
+
+/** Some small models select just one function for a two-part question. Complete
+ * only unambiguous reads, after validating the whole response. No second model
+ * request is needed and utilities never come from this path. */
+private fun completeReadings(question: String, selected: List<Task>): List<Task> {
+    val text = normalizedCommand(question)
+    limitedReadings(text)?.let { allowed -> return selected.filter { it in allowed } }
+    if (Task.SUMMARY in selected || restrictedRequest.containsMatchIn(text)) return selected
+    val direct = readCommand.containsMatchIn(text) || stateQuestion.containsMatchIn(text)
+    if (selected.isEmpty()) {
+        val local = namedReadings(text).singleOrNull() ?: return selected
+        val explicit = direct || (local == Task.LINK &&
+            (timingPhrase.containsMatchIn(text) || latencyRequest.containsMatchIn(text)))
+        return if (explicit && local != Task.SUMMARY) listOf(local) else selected
+    }
+    if (!direct) return selected
+    val parts = splitReadings.split(text)
+    if (parts.size !in 2..Task.checks.size) return selected
+    val named = parts.map { part ->
+        namedReadings(part).singleOrNull()?.takeIf { it != Task.SUMMARY } ?: return selected
+    }.distinct()
+    return if (named.size > 1 && named.containsAll(selected)) (selected + named).distinct() else selected
+}
+
 private fun localTasks(text: String): List<Task> {
-    val lower = text.lowercase()
+    val lower = normalizedCommand(text)
+    return limitedReadings(lower) ?: namedReadings(lower)
+}
+
+/** A ping cannot measure file throughput or charging duration. For exclusions,
+ * keep only explicit reads before the exclusion, including on provider failure.
+ * Null leaves an ordinary question to the planner. */
+private fun limitedReadings(text: String): List<Task>? {
+    if (unsupportedTiming.containsMatchIn(text) ||
+        (transfer.containsMatchIn(text) && transferTiming.containsMatchIn(text))) return emptyList()
+    val boundary = exclusion.find(text) ?: return null
+    val positive = text.substring(0, boundary.range.first).trimEnd()
+    if (!readCommand.containsMatchIn(positive)) return emptyList()
+    val omitted = namedReadings(text.substring(boundary.range.last + 1).trimStart())
+    return namedReadings(positive).filterNot { it == Task.SUMMARY || it in omitted }
+}
+
+private fun namedReadings(lower: String): List<Task> {
     checkTitles[lower.trimEnd('.', '!', '?')]?.let { return listOf(it) }
-    var normalized = lower.replace(buildDate, "build")
-        .replace("response time", "latency").replace("round trip", "ping")
+    var normalized = lower.replace(buildDate, "build").replace(timingPhrase, "latency")
     if ("current" in normalized || "power details" in normalized)
         normalized = normalized.replace(electricalTerms, "amperage")
     val tokens = words.findAll(normalized).map { it.value }.toSet()
     val checks = phrases.filterValues { terms -> terms.any { it in tokens } }.keys.toMutableList()
+    // “Which firmware am I running?” concerns the installed system, not the app loader.
+    if (Task.FIRMWARE in checks && "running" in tokens && tokens.none { it in appStatusTerms })
+        checks.remove(Task.STATUS)
     // “Current time” and “Is this firmware current?” shouldn't trigger extra power reads.
     if ("current" in tokens && (checks.isEmpty() || combinedCurrent.containsMatchIn(normalized))) checks.add(Task.POWER)
     if ("capacity" in tokens) checks.add(if (Task.BATTERY in checks || Task.POWER in checks) Task.POWER else Task.STORAGE)
@@ -171,3 +230,5 @@ private fun localTasks(text: String): List<Task> {
     ) return listOf(Task.SUMMARY)
     return emptyList()
 }
+
+private val appStatusTerms = setOf("app", "apps", "application", "desktop", "process", "anything", "busy", "locked")

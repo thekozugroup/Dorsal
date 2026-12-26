@@ -196,7 +196,8 @@ class ForgeJourneyTest {
         captureQr(updated)
         action("File preview").performClick()
         ui.onNodeWithText("Message: $updated", substring = true).performScrollTo().assertIsDisplayed()
-        action("Connect to send").assertIsEnabled()
+        action("Connect by Bluetooth").assertIsEnabled()
+        action("Connect by USB").assertIsEnabled()
         assertTrue(studio.dirty)
         assertTrue(studio.items.isEmpty())
     }

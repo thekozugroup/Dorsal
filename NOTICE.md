@@ -1,6 +1,6 @@
 # Source and licensing
 
-Dorsal and Vesper Device are modified versions based on elder-plinius/V3SP3R at revision `53146f0ce0420a5924fb8dc83aa3bd9810eaeb85`. Modifications dated 2026-12-24 and 2026-12-25. They are distributed under the GNU Affero General Public License version 3 in the included LICENSE. The upstream LICENSE text governs this fork.
+Dorsal and Vesper Device are modified versions based on elder-plinius/V3SP3R at revision `53146f0ce0420a5924fb8dc83aa3bd9810eaeb85`. Modifications dated 2026-12-24 through 2026-12-26. They are distributed under the GNU Affero General Public License version 3 in the included LICENSE. The upstream LICENSE text governs this fork.
 
 * Vesper Device adapts the Bluetooth status, device list, scan and information sections of DeviceScreen.kt. The theme and drawable artwork derive from the upstream UI. This independent Android application only provides Bluetooth discovery, pairing and standard health readings.
 * Both editions reuse the device and connection models and diagnostic report from V3SP3R, and adapt Bluetooth device identification and UUIDs. The Android project in this folder has an independent source tree, dependency graph and application IDs. No prebuilt upstream application, service, command pipeline or other upstream modules are included.

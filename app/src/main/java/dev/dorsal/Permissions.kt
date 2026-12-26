@@ -6,16 +6,14 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
 import androidx.core.net.toUri
 
 @Composable
 internal fun rememberScan(model: LinkModel): () -> Unit {
-    val context = LocalContext.current
     val permission = rememberLauncherForActivityResult(RequestMultiplePermissions()) {
-        if (context.mayScan()) model.scan() else model.denied()
+        model.scanPermissionResult()
     }
-    return { if (context.mayScan()) model.scan() else permission.launch(nearbyPermissions) }
+    return { model.requestScan { permission.launch(nearbyPermissions) } }
 }
 
 internal fun Context.openSettings(remedy: Remedy) {
