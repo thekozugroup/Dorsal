@@ -1,5 +1,6 @@
 package dev.dorsal
 
+import dev.dorsal.payload.Payloads
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -40,6 +41,12 @@ internal class ForgeFile private constructor(val name: String, val folder: Strin
             return ForgeFile("$title.${format.extension}", format.folder, data).also {
                 require(it.size in 1..4096) { "This file exceeds the 4 KiB limit." }
             }
+        }
+
+        /** Storage only: creating this file never starts or executes a BadUSB script. */
+        fun createBadUsb(name: String, text: String): ForgeFile {
+            val payload = Payloads.PayloadFile.create(Payloads.Format.badUsb, name, text)
+            return ForgeFile(payload.name, payload.format.folder, payload.text)
         }
     }
 }

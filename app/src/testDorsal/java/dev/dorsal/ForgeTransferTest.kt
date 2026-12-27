@@ -13,6 +13,7 @@ class ForgeTransferTest {
     private val remote = ForgeDraft("Lounge", buttons = listOf("Power", "Mute")).compile()
     private val note = ForgeDraft("Welcome", ForgeType.NFC, content = "Hello world").compile()
     private val qr = ForgeDraft("My page", ForgeType.QR, content = "https://example.org").compile()
+    private val badUsb = ForgeFile.createBadUsb("Test", "REM test\nGUI r\nSTRING notepad\nENTER")
 
     private enum class Fault {
         NO_CARD, FULL, BLOCKED_FOLDER, MKDIR_DENIED, CREATE_RACE, MISSING_AFTER_MKDIR, EXISTS,
@@ -179,7 +180,7 @@ class ForgeTransferTest {
     private fun failure(port: Port) = assertThrows(ForgeTransferError::class.java) { send(port) }
 
     @Test fun allFormatsRequireSizeAndChecksumBeforeReportingThePath() {
-        for (file in listOf(remote, qr, note)) {
+        for (file in listOf(remote, qr, note, badUsb)) {
             val port = Port(file)
             assertEquals(file.path, send(port))
             assertEquals(listOf(5, 28, 24, 24, 11), port.commands.take(5))
@@ -190,6 +191,21 @@ class ForgeTransferTest {
             assertFalse(port.aborted)
         }
         assertTrue(note.size > 1024)
+    }
+
+    @Test fun badUsbStorageNeverEmitsExecutionCommands() {
+        val port = Port(badUsb)
+        assertEquals(badUsb.path, send(port))
+        assertFalse(port.commands.any { it in listOf(16, 23, 48, 49, 50, 75) })
+    }
+
+    @Test fun badUsbFactoryRejectsInvalidNamesAndScripts() {
+        for (name in listOf("../Test", "/Test", "test.txt", "a/b", "-Name", "CON")) {
+            assertThrows(name, IllegalArgumentException::class.java) { ForgeFile.createBadUsb(name, "GUI r\nENTER") }
+        }
+        for (text in listOf("", "REM only\nDELAY 100", "INVALID_COMMAND foo")) {
+            assertThrows(text, IllegalArgumentException::class.java) { ForgeFile.createBadUsb("Test", text) }
+        }
     }
 
     @Test fun absentDirectoryIsCreatedAndRecheckedEvenWhenAnotherClientCreatedIt() {
