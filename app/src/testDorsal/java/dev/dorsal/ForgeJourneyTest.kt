@@ -145,6 +145,19 @@ class ForgeJourneyTest {
         ui.onNodeWithText("Forge").assertIsDisplayed()
     }
 
+    @Test fun offlineRevisionCanRepairAnInvalidDraftAndClearsItsInput() {
+        forge()
+        ui.runOnIdle { studio.open(ForgeDraft("Card", ForgeType.NFC, content = "")) }
+        field("Revise on this phone").performTextReplacement("set text to Hello")
+        action("Apply").assertIsEnabled().performClick()
+        action("Apply").assertIsNotEnabled()
+        assertEquals("Hello", studio.draft?.content)
+        field("Revise on this phone").performTextReplacement("rename to Home")
+        ui.runOnIdle { studio.duplicate() }
+        action("Apply").assertIsNotEnabled()
+        assertTrue(studio.items.isEmpty())
+    }
+
     @Test fun anOversizedPromptCanBeShortenedWithoutReplacingTheEntireMessage() {
         forge()
         val message = "a".repeat(300)

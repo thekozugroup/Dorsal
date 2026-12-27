@@ -649,6 +649,7 @@ class ProviderJourneyTest {
                 ui.runOnIdle {
                     model.forge.open(ForgeDraft("TV"))
                     model.forge.send(model.settings, demo = false, rpc = session)
+                    model.forge.confirmSend(requireNotNull(model.forge.review), model.settings, demo = false, rpc = session)
                     assertTrue(model.forge.sending && !model.canSubmit)
                 }
                 field("Health check").performClick()

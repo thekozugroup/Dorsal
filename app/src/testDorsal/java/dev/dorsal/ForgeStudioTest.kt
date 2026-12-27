@@ -9,6 +9,10 @@ import dev.dorsal.agent.Provider
 import dev.dorsal.agent.RemotePlanner
 import kotlinx.coroutines.*
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -213,6 +217,51 @@ class ForgeStudioTest {
         assertEquals(1, requests.get())
         assertEquals(ForgeType.NFC, studio.draft?.type)
         assertEquals("Hello", studio.draft?.content)
+    }
+
+    @Test fun oversizedProviderNoteIsRejectedWithoutSubstitutingALocalDraft() = runBlocking {
+        val oversized = note.copy(content = "a".repeat(300))
+        val arguments = JSONObject.quote(oversized.json().toString())
+        val reply = """{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"one","type":"function","function":{"name":"make_blueprint","arguments":$arguments}}]}}]}"""
+        val studio = studio(RemotePlanner(OkHttpClient.Builder().addInterceptor {
+            Response.Builder().request(it.request()).protocol(Protocol.HTTP_1_1).code(200)
+                .message("OK").body(reply.toResponseBody()).build()
+        }.build()))
+        val request = "Make an NFC note that says ${oversized.content}"
+        studio.prompt = request
+        studio.generate(cloud, demo = false)
+        studio.awaitIdle()
+        assertNull(studio.draft)
+        assertEquals(request, studio.prompt)
+        assertTrue(studio.error, studio.error.contains("valid blueprint"))
+        assertTrue(ForgeArchive(app).read().isEmpty())
+    }
+
+    @Test fun localRevisionsPreserveSavedAndPinnedCopiesAndNeverAskTheProvider() = runBlocking {
+        val calls = AtomicInteger()
+        val studio = studio(RemotePlanner(OkHttpClient.Builder().addInterceptor {
+            calls.incrementAndGet()
+            throw IOException()
+        }.build()))
+        studio.open(note)
+        studio.save(cloud)
+        studio.awaitIdle()
+        studio.pin()
+        studio.prompt = "Unrelated request"
+        for (bad in listOf("send", "rename to Welcome", "set text to ${"a".repeat(300)}")) {
+            assertEquals(bad, studio.revise(bad, cloud))
+            assertTrue(studio.error.isNotBlank())
+            assertEquals(note, studio.draft)
+        }
+        assertEquals("", studio.revise("rename to ${cloud.key}", cloud))
+        assertTrue(studio.error.contains("key"))
+        assertEquals("", studio.revise("rename to Home", cloud))
+        assertEquals(note.copy(title = "Home"), studio.draft)
+        assertEquals(note, studio.saved?.draft)
+        assertEquals(note, studio.pinned?.draft)
+        assertEquals(note, ForgeArchive(app).read().single().draft)
+        assertEquals("Unrelated request", studio.prompt)
+        assertEquals(0, calls.get())
     }
 
     @Test fun cancellationSkipsOfflineFallbackAndLeavesPromptForRetry() = runBlocking {

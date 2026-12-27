@@ -133,6 +133,18 @@ internal fun ForgePage(model: DorsalModel, pair: () -> Unit, usb: () -> Unit, di
                 enabled = allowed) { Text(action, fontSize = 16.sp) }
             else Primary(action, if (model.isUsb && !running) Glyph.Usb else Glyph.Flipper, allowed, send)
         }
+        var revision by remember(forge.editorId) { mutableStateOf("") }
+        val editable = active && !forge.busy && !model.saving
+        TextField(revision, { revision = it }, Modifier.fillMaxWidth(),
+            label = { Text("Revise on this phone") },
+            placeholder = { Text("Rename to Home") },
+            enabled = editable, shape = RoundedCornerShape(20.dp), colors = fieldColors())
+        Secondary({
+            focus.clearFocus()
+            revision = forge.revise(revision, model.settings)
+        }, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = editable && revision.isNotBlank()) {
+            Text("Apply")
+        }
         if (forge.saved != null && !forge.busy) {
             Group {
                 if (!forge.dirty && !running) Option(Glyph.Pin, if (activePin) "Unpin from Flipper" else "Pin to Flipper",
@@ -144,6 +156,20 @@ internal fun ForgePage(model: DorsalModel, pair: () -> Unit, usb: () -> Unit, di
                 FrostButton(display, enabled = model.canSubmit) { Text("Open Flipper controls") }
             }
         }
+    }
+    if (active) forge.review?.let { review ->
+        val cancel = { forge.cancelReview(review) }
+        DisposableEffect(review) { onDispose(cancel) }
+        AlertDialog(onDismissRequest = cancel,
+            title = { Text("Send to Flipper?") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("${review.file.path} · ${review.file.size} B", fontWeight = FontWeight.SemiBold)
+                    Text(review.file.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp)
+                }
+            },
+            confirmButton = { FrostButton({ model.confirmBlueprint(review) }, enabled = model.canSubmit) { Text("Confirm") } },
+            dismissButton = { FrostButton(cancel) { Text("Cancel") } })
     }
     if (confirm.isNotEmpty()) {
         val deletion = confirm == "delete"

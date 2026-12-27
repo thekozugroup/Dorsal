@@ -73,7 +73,13 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
     var settings by mutableStateOf(AgentSettings())
         private set
     // A provider form can contain credentials. Keep it in the ViewModel, never a saved-state Bundle.
-    var settingsDraft by mutableStateOf<AgentSettings?>(null)
+    private var formDraft by mutableStateOf<AgentSettings?>(null)
+    var settingsDraft: AgentSettings?
+        get() = formDraft
+        set(value) {
+            if (value != formDraft) forge.cancelReview()
+            formDraft = value
+        }
     var saving by mutableStateOf(true)
         private set
     var settingsError by mutableStateOf("")
@@ -119,7 +125,8 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
     }
 
     fun save(config: AgentSettings, done: () -> Unit) {
-        if (saving || pending != null || forge.generating) return
+        if (saving || pending != null || forge.generating || forge.sending) return
+        forge.cancelReview()
         val form = settingsDraft
         saving = true
         viewModelScope.launch {
@@ -240,6 +247,7 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
     }
 
     fun clear() {
+        forge.cancelReview()
         thread = ChatBook.newId()
         messages = emptyList()
         draft = ""
@@ -248,6 +256,7 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
 
     fun newChat() {
         if (pending != null || messages.isEmpty()) return
+        forge.cancelReview()
         drafts[thread] = draft
         thread = ChatBook.newId()
         messages = emptyList()
@@ -261,6 +270,7 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
         val item = book.selected ?: return false
         if (!sameDevice(item) || !canSubmit || book.transcript.isEmpty()) return false
         if (thread != item.id) {
+            forge.cancelReview()
             drafts[thread] = draft
             thread = item.id
             messages = book.transcript
@@ -273,6 +283,7 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
 
     fun deleteChat(id: String?, done: () -> Unit) {
         if (pending != null) return
+        forge.cancelReview()
         book.remove(id) {
             if (id == null || thread == id) {
                 thread = ChatBook.newId()
@@ -330,6 +341,7 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
 
     fun forgeFromChat(text: String) {
         if (!canSubmit || forge.busy) return
+        forge.cancelReview()
         if (containsKeyIn(text)) {
             ask(text)
             return
@@ -346,9 +358,15 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
         if (canSubmit && screen == null) forge.send(settings, demo, rpc)
     }
 
+    fun confirmBlueprint(review: ForgeStudio.Review) {
+        if (canSubmit && screen == null) forge.confirmSend(review, settings, demo, rpc)
+        else forge.cancelReview(review)
+    }
+
     fun ask(question: String, direct: List<Task> = emptyList()) {
         val text = question.trim()
         if (!canSubmit || text.isBlank()) return
+        forge.cancelReview()
         if (containsKeyIn(text)) {
             record("Question removed", "Your API key belongs in Settings. Ask again without the key.", emptyList(), false)
             return
@@ -422,6 +440,7 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
 
     fun startDisplay() {
         if (!canSubmit || !supportsDisplay || screen != null || display?.isActive == true) return
+        forge.cancelReview()
         displayMessage = ""
         displayBusy = true
         val blueprint = forge.pinned

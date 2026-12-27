@@ -49,12 +49,22 @@ internal class ForgeStudio(
     private var transfer by mutableStateOf<Job?>(null)
     private var generation by mutableStateOf<Job?>(null)
     private var outgoing: ForgeFile? = null
+    // The dialog returns this instance, not just a filename or another equal draft.
+    class Review(val file: ForgeFile, val settings: AgentSettings, val form: AgentSettings?, val session: RpcSession)
+    var review by mutableStateOf<Review?>(null)
+        private set
+
+    fun cancelReview(expected: Review? = review) {
+        if (review === expected) review = null
+    }
     var prompt by mutableStateOf("")
     var items by mutableStateOf(emptyList<Blueprint>())
         private set
     var ready by mutableStateOf(false)
         private set
     var draft by mutableStateOf<ForgeDraft?>(null)
+        private set
+    var editorId by mutableStateOf(0)
         private set
     var progress by mutableStateOf("")
         private set
@@ -88,6 +98,8 @@ internal class ForgeStudio(
 
     fun open(next: ForgeDraft, saved: Blueprint? = null) {
         if (busy) return
+        cancelReview()
+        editorId++
         original = saved
         draft = next
         error = ""
@@ -96,6 +108,7 @@ internal class ForgeStudio(
 
     fun edit(value: ForgeDraft) {
         if (busy) return
+        cancelReview()
         draft = value
         notice = Notice("")
         error = ""
@@ -103,6 +116,8 @@ internal class ForgeStudio(
 
     fun close() {
         if (busy) return
+        cancelReview()
+        editorId++
         original = null
         draft = null
         error = ""
@@ -115,6 +130,7 @@ internal class ForgeStudio(
     }
 
     private fun store(next: List<Blueprint>, onSuccess: () -> Unit) {
+        cancelReview()
         progress = "Saving…"
         notice = Notice("")
         error = ""
@@ -178,6 +194,25 @@ internal class ForgeStudio(
         catch (invalid: IllegalArgumentException) { error = invalid.message ?: "Check the blueprint."; false }
     }
 
+    // Return only the input that is safe and useful to keep for correction.
+    fun revise(text: String, settings: AgentSettings): String {
+        val current = draft ?: return text
+        if (busy) return text
+        notice = Notice("")
+        if (sensitive(text, settings)) {
+            error = "Remove the API key from your request."
+            return ""
+        }
+        val candidate = localRevision(current, text)
+        if (candidate == null || candidate == current) {
+            error = if (candidate == null) "Try one change, such as “rename to Home”." else "The blueprint already matches."
+            return text
+        }
+        if (!valid(candidate, settings)) return text
+        edit(candidate)
+        return ""
+    }
+
     fun generate(settings: AgentSettings, demo: Boolean) {
         val text = prompt.trim()
         if (busy || text.isBlank()) return
@@ -198,10 +233,14 @@ internal class ForgeStudio(
                 val planned = if (cloud) try { planner.blueprint(text, settings) }
                     catch (cancel: CancellationException) { throw cancel }
                     catch (failure: PlanningFailure) {
-                        fallback = if (failure.canUseLocal) failure.hint else "The provider couldn’t make a valid blueprint."
+                        if (!failure.canUseLocal) {
+                            error = "The provider couldn’t make a valid blueprint."
+                            return@launch
+                        }
+                        fallback = failure.hint
                         null
                     }
-                    catch (_: Exception) { fallback = "Couldn’t use that provider."; null }
+                    catch (_: Exception) { error = "Couldn’t use that provider."; return@launch }
                     else null
                 val result = planned ?: localBlueprint(text)
                 ensureActive()
@@ -209,8 +248,13 @@ internal class ForgeStudio(
                     error = listOf(fallback, "Name a Samsung, LG or Sony TV, or include the text for a QR code or NFC note.")
                         .filter(String::isNotBlank).joinToString(" ")
                 } else {
-                    draft = result
-                    if (valid(result, settings)) {
+                    if (sensitive(result.title, settings) || sensitive(result.content, settings)) {
+                        error = "Remove the API key from the blueprint."
+                        return@launch
+                    }
+                    val valid = valid(result, settings)
+                    if (valid || planned == null) draft = result
+                    if (valid) {
                         prompt = ""
                         if (fallback.isNotBlank()) notice = Notice("$fallback Prepared on this phone.")
                     }
@@ -229,6 +273,7 @@ internal class ForgeStudio(
     fun beginExport(settings: AgentSettings): String? {
         val value = draft ?: return null
         if (busy || !valid(value, settings)) return null
+        cancelReview()
         outgoing = value.compile()
         progress = "Choosing where to save…"
         error = ""
@@ -258,6 +303,7 @@ internal class ForgeStudio(
     }
 
     fun send(settings: AgentSettings, demo: Boolean, rpc: RpcSession?) {
+        cancelReview()
         val value = draft ?: return
         if (busy || !valid(value, settings)) return
         val file = value.compile()
@@ -268,6 +314,19 @@ internal class ForgeStudio(
             return
         }
         if (rpc == null) { error = "Connect your Flipper first."; return }
+        review = Review(file, settings, draftSettings(), rpc)
+    }
+
+    fun confirmSend(expected: Review, settings: AgentSettings, demo: Boolean, rpc: RpcSession?) {
+        if (review !== expected) return
+        review = null
+        if (busy || demo || rpc == null || rpc !== expected.session ||
+            settings != expected.settings || draftSettings() != expected.form) return
+        val value = draft ?: return
+        if (!valid(value, settings)) return
+        val file = expected.file
+        val current = value.compile()
+        if (current.path != file.path || current.text != file.text) return
         progress = "Sending and verifying…"
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
@@ -291,6 +350,7 @@ internal class ForgeStudio(
     }
 
     fun disconnected() {
+        cancelReview()
         transfer?.cancel()
         // Verification belongs to the previous Flipper. Keep phone-side feedback
         // and interrupted-write warnings with the draft when changing links.

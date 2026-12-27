@@ -421,6 +421,46 @@ class UsbLinkTest {
         assertTrue(result.contains("Clock synced and verified"))
     }
 
+    @Test fun staleForgeReviewsNeverSubmitEvenAfterRestoringTheSameValues() {
+        connect()
+        val draft = ForgeDraft("Poster", ForgeType.QR, content = "Welcome")
+        model.forge.open(draft)
+        val before = link.writes.size
+        fun review(): ForgeStudio.Review {
+            model.sendBlueprint()
+            return requireNotNull(model.forge.review)
+        }
+        val edited = review()
+        model.forge.revise("set text to Changed", model.settings)
+        assertNull(model.forge.review)
+        model.forge.edit(draft)
+        model.confirmBlueprint(edited)
+        val replaced = review()
+        model.forge.open(draft)
+        model.confirmBlueprint(replaced)
+        val settings = review()
+        model.settingsDraft = model.settings
+        model.settingsDraft = null
+        model.confirmBlueprint(settings)
+        val context = review()
+        model.clear()
+        model.confirmBlueprint(context)
+        val disconnected = review()
+        main.idle()
+        assertEquals(before, link.writes.size)
+        link.detach()
+        main.idle()
+        assertNull(model.forge.review)
+        val fresh = SimulatedUsbLink()
+        model.openCable = { fresh }
+        connect()
+        val next = review()
+        model.confirmBlueprint(disconnected)
+        main.idle()
+        assertSame(next, model.forge.review)
+        assertTrue(fresh.files.isEmpty())
+    }
+
     @Test fun allForgeTemplatesCanBeSentAndVerifiedOverUsb() {
         connect()
         val drafts = listOf(
@@ -431,8 +471,18 @@ class UsbLinkTest {
         for (draft in drafts) {
             val file = draft.compile()
             model.forge.open(draft)
+            val before = link.writes.size
             model.sendBlueprint()
             main.idle()
+            assertEquals(before, link.writes.size)
+            val review = requireNotNull(model.forge.review)
+            model.confirmBlueprint(review)
+            model.confirmBlueprint(review)
+            main.idle()
+            val after = link.writes.size
+            model.confirmBlueprint(review)
+            main.idle()
+            assertEquals(after, link.writes.size)
             assertTrue(model.forge.error, model.forge.error.isEmpty())
             assertEquals("Verified on your Flipper. " + file.path, model.forge.message)
             assertArrayEquals(file.text.encodeToByteArray(), link.files[file.path])
@@ -458,6 +508,7 @@ class UsbLinkTest {
         connect()
         assertEquals(second.device, model.current)
         model.sendBlueprint()
+        model.confirmBlueprint(requireNotNull(model.forge.review))
         main.idle()
         assertEquals("Verified on your Flipper. " + draft.compile().path, model.forge.message)
         second.detach()
@@ -477,6 +528,7 @@ class UsbLinkTest {
         val draft = ForgeDraft("Poster", ForgeType.QR, content = "Welcome")
         model.forge.open(draft)
         model.sendBlueprint()
+        model.confirmBlueprint(requireNotNull(model.forge.review))
         main.idle()
         assertTrue(model.forge.sending)
         assertTrue(link.files.containsKey(draft.compile().path))
