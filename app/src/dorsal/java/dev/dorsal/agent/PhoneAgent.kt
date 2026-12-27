@@ -70,8 +70,10 @@ class PhoneAgent internal constructor(private val planner: RemotePlanner) {
 
         var notice = ""
         val shortcut = localShortcut(text)
+        val runbook = diagnosticRunbookTasks(text)
         val tasks = when {
             shortcut != null -> listOf(shortcut)
+            runbook != null -> runbook
             settings.provider == Provider.OFFLINE -> localTasks(text)
             else -> try {
                 completeReadings(text, planner.select(text, settings))
@@ -122,9 +124,14 @@ private val saveSummary = Regex("""save (?:a |my |the )?(?:health |device )?repo
 private val syncClock = Regex(
     """sync (?:my |the )?(?:flipper(?: zero)?(?:['’]s)? )?(?:clock|time)(?: (?:with|to) (?:my |the )?phone)?"""
 )
+private val diagnosticRunbook = Regex("""run (?:a )?(?:health |diagnostic )?runbook""")
 
 internal fun normalizedCommand(text: String) = text.trim().trimEnd('.', '!', '?').lowercase().replace(spaces, " ")
     .replaceFirst(courtesy, "").removeSuffix(" please")
+
+/** A named read-only diagnostic sequence. The explicit command is the approval; no loop or writes. */
+internal fun diagnosticRunbookTasks(text: String): List<Task>? =
+    if (diagnosticRunbook.matches(normalizedCommand(text))) Task.checks else null
 
 /** Only a complete, explicit command may trigger a utility. Never infer one from keywords. */
 internal fun localShortcut(text: String): Task? {

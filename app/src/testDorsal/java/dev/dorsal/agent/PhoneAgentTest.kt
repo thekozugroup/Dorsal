@@ -114,6 +114,18 @@ class PhoneAgentTest {
         assertEquals(listOf(Task.FIND_PHONE, Task.FIND_FLIPPER, Task.SAVE_REPORT, Task.SYNC_CLOCK), Task.entries.filterNot { it.isCheck })
     }
 
+    @Test fun diagnosticRunbookRunsOnlyReadOnlyChecksOnce() = runBlocking {
+        for (text in listOf("Run a health runbook", "Please run diagnostic runbook!", "run runbook?")) {
+            val seen = mutableListOf<Task>()
+            agent.ask(text, local) { seen += it; it.title }
+            assertEquals(text, listOf(Task.SUMMARY) + Task.checks.filterNot { it == Task.SUMMARY || it in Task.basic }, seen)
+            assertTrue(text, seen.all(Task::isCheck))
+        }
+        assertNull(diagnosticRunbookTasks("Run diagnostics"))
+        assertNull(diagnosticRunbookTasks("Run a BadUSB script"))
+        assertNull(diagnosticRunbookTasks("Run a runbook and save a report"))
+    }
+
     @Test fun explicitLocalShortcutsRunExactlyOnce() = runBlocking {
         val commands = mapOf(
             "Find my phone" to Task.FIND_PHONE,

@@ -60,6 +60,14 @@ class RemotePlannerTest {
         assertTrue(reads.isEmpty())
     }
 
+    @Test fun diagnosticRunbookNeverCallsProviderOrSelectsWrites() = runBlocking {
+        val seen = mutableListOf<Task>()
+        agent.ask("Run a health runbook", settings) { seen += it; it.title }
+        assertEquals(0, server.requestCount)
+        assertEquals(listOf(Task.SUMMARY) + Task.checks.filterNot { it == Task.SUMMARY || it in Task.basic }, seen)
+        assertTrue(seen.all(Task::isCheck))
+    }
+
     @Test fun exhaustedReasoningBudgetNeverExecutesPartialTools() = runBlocking {
         server.enqueue(MockResponse().setBody("""{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"","reasoning":"private"}}]}"""))
         server.enqueue(MockResponse().setBody(reply(call("battery"), finish = "length")))
