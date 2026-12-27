@@ -358,6 +358,10 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
         if (canSubmit && screen == null) forge.send(settings, demo, rpc)
     }
 
+    fun sendBadUsb() {
+        if (canSubmit && screen == null) forge.sendBadUsb(settings, demo, rpc)
+    }
+
     fun confirmBlueprint(review: ForgeStudio.Review) {
         if (canSubmit && screen == null) forge.confirmSend(review, settings, demo, rpc)
         else forge.cancelReview(review)

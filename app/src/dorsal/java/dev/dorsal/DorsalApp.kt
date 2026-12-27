@@ -145,7 +145,11 @@ internal fun DorsalApp(model: DorsalModel) {
                 } else {
                     val title = when (shown) {
                         Page.HISTORY -> "Chats"
-                        Page.FORGE -> if (model.forge.draft == null) "Forge" else "Blueprint"
+                        Page.FORGE -> when {
+                            model.forge.badUsbDraft != null -> "BadUSB script"
+                            model.forge.draft != null -> "Blueprint"
+                            else -> "Forge"
+                        }
                         Page.SAVED -> "Saved chat"
                         Page.APPS -> "Apps"
                         Page.HEALTH -> "Health check"

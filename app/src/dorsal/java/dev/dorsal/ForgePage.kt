@@ -53,6 +53,7 @@ internal fun ForgePage(model: DorsalModel, pair: () -> Unit, usb: () -> Unit, di
                        active: Boolean = true) {
     val forge = model.forge
     val value = forge.draft
+    val badUsb = forge.badUsbDraft
     val focus = LocalFocusManager.current
     var confirm by remember { mutableStateOf("") }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) {
@@ -62,11 +63,19 @@ internal fun ForgePage(model: DorsalModel, pair: () -> Unit, usb: () -> Unit, di
         focus.clearFocus()
         if (forge.dirty) confirm = "discard" else forge.close()
     }
-    BackHandler(active && (value != null || forge.generating)) {
-        if (forge.generating) forge.stopGenerating() else if (!forge.busy) close()
+    BackHandler(active && (value != null || badUsb != null || forge.generating)) {
+        if (forge.generating) forge.stopGenerating()
+        else if (!forge.busy) {
+            if (value == null && badUsb != null) {
+                focus.clearFocus()
+                forge.close()
+            } else close()
+        }
     }
     if (value == null) {
-        ForgeHome(model, usb)
+        if (badUsb == null) ForgeHome(model, usb)
+        else BadUsbEditor(model, badUsb, pair, usb, active)
+        if (active) ForgeReviewDialog(model, forge)
         return
     }
     fun saveFile() {
@@ -157,20 +166,7 @@ internal fun ForgePage(model: DorsalModel, pair: () -> Unit, usb: () -> Unit, di
             }
         }
     }
-    if (active) forge.review?.let { review ->
-        val cancel = { forge.cancelReview(review) }
-        DisposableEffect(review) { onDispose(cancel) }
-        AlertDialog(onDismissRequest = cancel,
-            title = { Text("Send to Flipper?") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("${review.file.path} · ${review.file.size} B", fontWeight = FontWeight.SemiBold)
-                    Text(review.file.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp)
-                }
-            },
-            confirmButton = { FrostButton({ model.confirmBlueprint(review) }, enabled = model.canSubmit) { Text("Confirm") } },
-            dismissButton = { FrostButton(cancel) { Text("Cancel") } })
-    }
+    if (active) ForgeReviewDialog(model, forge)
     if (confirm.isNotEmpty()) {
         val deletion = confirm == "delete"
         AlertDialog(onDismissRequest = { confirm = "" },
@@ -183,6 +179,28 @@ internal fun ForgePage(model: DorsalModel, pair: () -> Unit, usb: () -> Unit, di
             }) { Text(if (deletion) "Delete" else "Discard", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { FrostButton({ confirm = "" }) { Text("Cancel") } })
     }
+}
+
+@Composable
+private fun ForgeReviewDialog(model: DorsalModel, forge: ForgeStudio) {
+    val review = forge.review ?: return
+    val cancel = { forge.cancelReview(review) }
+    DisposableEffect(review) { onDispose(cancel) }
+    AlertDialog(onDismissRequest = cancel,
+        title = { Text(if (review.badUsb) "Save BadUSB script to Flipper?" else "Send to Flipper?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (review.badUsb) {
+                    Text("This only writes the script to storage. Dorsal will not run it.")
+                }
+                Text("${review.file.path} · ${review.file.size} B", fontWeight = FontWeight.SemiBold)
+                Text(review.file.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp)
+            }
+        },
+        confirmButton = { FrostButton({ model.confirmBlueprint(review) }, enabled = model.canSubmit) {
+            Text(if (review.badUsb) "Save script" else "Confirm")
+        } },
+        dismissButton = { FrostButton(cancel) { Text("Cancel") } })
 }
 
 @Composable
@@ -261,6 +279,10 @@ private fun ForgeHome(model: DorsalModel, usb: () -> Unit) {
                     studio.open(ForgeDraft.template(type))
                 }
             }
+            Option(Glyph.Save, "BadUSB script", "Save a script file. Dorsal never runs it.") {
+                focus.clearFocus()
+                studio.openBadUsb()
+            }
         }
         Spacer(Modifier.height(24.dp))
         SectionLabel("Saved blueprints")
@@ -275,6 +297,62 @@ private fun ForgeHome(model: DorsalModel, usb: () -> Unit) {
                     focus.clearFocus()
                     studio.open(item.draft, item)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BadUsbEditor(model: DorsalModel, draft: BadUsbDraft, pair: () -> Unit, usb: () -> Unit,
+                         active: Boolean) {
+    val forge = model.forge
+    val focus = LocalFocusManager.current
+    val result = remember(draft) { runCatching { draft.compile() } }
+    val file = result.getOrNull()
+    val enabled = active && !forge.busy && !model.saving
+    Row(Modifier.fillMaxWidth().heightIn(min = 68.dp), verticalAlignment = Alignment.CenterVertically) {
+        Round(Glyph.Back, "Close BadUSB script", { focus.clearFocus(); forge.close() }, enabled = !forge.busy)
+        Text("BadUSB script", Modifier.weight(1f).padding(horizontal = 12.dp).semantics { heading() },
+            fontSize = 21.sp, lineHeight = 27.sp, fontWeight = FontWeight.SemiBold)
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 22.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        TextField(draft.name, { if (it.length <= 30) forge.editBadUsb(draft.copy(name = it)) },
+            Modifier.fillMaxWidth(), singleLine = true, label = { Text("File name") }, suffix = { Text(".txt") },
+            enabled = enabled, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done, autoCorrectEnabled = false),
+            keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+            shape = RoundedCornerShape(20.dp), colors = fieldColors())
+        TextField(draft.script, {
+                if (it.length <= 8192) forge.editBadUsb(draft.copy(script = it))
+            }, Modifier.fillMaxWidth(), label = { Text("Script") }, enabled = enabled, minLines = 4, maxLines = 10,
+            textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp),
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+            shape = RoundedCornerShape(20.dp), colors = fieldColors())
+        Text("${draft.script.encodeToByteArray().size} of 4096 bytes", color = detail, fontSize = 14.sp, lineHeight = 20.sp)
+        Text("Saves a .txt script to /ext/badusb. Dorsal does not run it.", color = detail, fontSize = 14.sp, lineHeight = 20.sp)
+        if (file == null && (draft.name.isNotBlank() || draft.script.isNotBlank())) {
+            Feedback(result.exceptionOrNull()?.message ?: "Check the script.", true)
+        }
+        if (file != null) Inspector(file)
+        ForgeStatus(forge)
+        val valid = file != null && enabled
+        if (!model.live) {
+            ConnectionOptions(
+                bluetooth = { focus.clearFocus(); pair() },
+                usb = { focus.clearFocus(); usb() },
+                enabled = active && !model.connecting && !forge.busy
+            )
+        } else if (model.screen != null || model.displayBusy) {
+            Text("Stop Flipper controls before saving a script.", color = detail)
+        } else {
+            val action = when {
+                model.demo -> "Try saving in demo"
+                model.isUsb -> "Save script by USB"
+                else -> "Save script to Flipper"
+            }
+            Primary(action, if (model.isUsb) Glyph.Usb else Glyph.Flipper, valid && model.canSubmit) {
+                focus.clearFocus()
+                model.sendBadUsb()
             }
         }
     }

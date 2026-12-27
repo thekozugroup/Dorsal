@@ -50,7 +50,13 @@ internal class ForgeStudio(
     private var generation by mutableStateOf<Job?>(null)
     private var outgoing: ForgeFile? = null
     // The dialog returns this instance, not just a filename or another equal draft.
-    class Review(val file: ForgeFile, val settings: AgentSettings, val form: AgentSettings?, val session: RpcSession)
+    class Review(
+        val file: ForgeFile,
+        val settings: AgentSettings,
+        val form: AgentSettings?,
+        val session: RpcSession,
+        val badUsb: Boolean = false
+    )
     var review by mutableStateOf<Review?>(null)
         private set
 
@@ -63,6 +69,8 @@ internal class ForgeStudio(
     var ready by mutableStateOf(false)
         private set
     var draft by mutableStateOf<ForgeDraft?>(null)
+        private set
+    var badUsbDraft by mutableStateOf<BadUsbDraft?>(null)
         private set
     var editorId by mutableStateOf(0)
         private set
@@ -102,6 +110,7 @@ internal class ForgeStudio(
         editorId++
         original = saved
         draft = next
+        badUsbDraft = null
         error = ""
         notice = Notice("")
     }
@@ -110,6 +119,26 @@ internal class ForgeStudio(
         if (busy) return
         cancelReview()
         draft = value
+        badUsbDraft = null
+        notice = Notice("")
+        error = ""
+    }
+
+    fun openBadUsb() {
+        if (busy) return
+        cancelReview()
+        editorId++
+        original = null
+        draft = null
+        badUsbDraft = BadUsbDraft()
+        error = ""
+        notice = Notice("")
+    }
+
+    fun editBadUsb(value: BadUsbDraft) {
+        if (busy) return
+        cancelReview()
+        badUsbDraft = value
         notice = Notice("")
         error = ""
     }
@@ -120,6 +149,7 @@ internal class ForgeStudio(
         editorId++
         original = null
         draft = null
+        badUsbDraft = null
         error = ""
         notice = Notice("")
     }
@@ -194,6 +224,15 @@ internal class ForgeStudio(
         catch (invalid: IllegalArgumentException) { error = invalid.message ?: "Check the blueprint."; false }
     }
 
+    private fun compileBadUsb(value: BadUsbDraft, settings: AgentSettings): ForgeFile? {
+        if (sensitive(value.name, settings) || sensitive(value.script, settings)) {
+            error = "Remove the API key from the script."
+            return null
+        }
+        return try { value.compile() }
+        catch (invalid: IllegalArgumentException) { error = invalid.message ?: "Check the script."; null }
+    }
+
     // Return only the input that is safe and useful to keep for correction.
     fun revise(text: String, settings: AgentSettings): String {
         val current = draft ?: return text
@@ -216,6 +255,10 @@ internal class ForgeStudio(
     fun generate(settings: AgentSettings, demo: Boolean) {
         val text = prompt.trim()
         if (busy || text.isBlank()) return
+        if (badUsbDraft != null) {
+            error = "Close the BadUSB script to create a blueprint."
+            return
+        }
         if (draft != null && dirty) {
             error = "Save or close your current blueprint to start another."
             return
@@ -317,22 +360,49 @@ internal class ForgeStudio(
         review = Review(file, settings, draftSettings(), rpc)
     }
 
+    fun sendBadUsb(settings: AgentSettings, demo: Boolean, rpc: RpcSession?) {
+        cancelReview()
+        val value = badUsbDraft ?: return
+        if (busy) return
+        notice = Notice("")
+        error = ""
+        val file = compileBadUsb(value, settings) ?: return
+        if (demo) {
+            notice = Notice("Demo only. Would save ${file.path}. No file was written or run.", connectionOnly = true)
+            return
+        }
+        if (rpc == null) { error = "Connect your Flipper first."; return }
+        review = Review(file, settings, draftSettings(), rpc, badUsb = true)
+    }
+
     fun confirmSend(expected: Review, settings: AgentSettings, demo: Boolean, rpc: RpcSession?) {
         if (review !== expected) return
         review = null
         if (busy || demo || rpc == null || rpc !== expected.session ||
             settings != expected.settings || draftSettings() != expected.form) return
-        val value = draft ?: return
-        if (!valid(value, settings)) return
         val file = expected.file
-        val current = value.compile()
+        error = ""
+        val current = if (expected.badUsb) {
+            val value = badUsbDraft ?: return
+            compileBadUsb(value, settings) ?: return
+        } else {
+            val value = draft ?: return
+            if (!valid(value, settings)) return
+            value.compile()
+        }
         if (current.path != file.path || current.text != file.text) return
-        progress = "Sending and verifying…"
+        progress = if (expected.badUsb) "Saving and verifying…" else "Sending and verifying…"
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val path = rpc.sendForge(file)
                 ensureActive()
-                notice = Notice("Verified on your Flipper. $path", connectionOnly = true)
+                if (expected.badUsb) {
+                    badUsbDraft = BadUsbDraft()
+                    notice = Notice("Saved and verified on your Flipper. $path. Dorsal did not run it.",
+                        connectionOnly = true)
+                } else {
+                    notice = Notice("Verified on your Flipper. $path", connectionOnly = true)
+                }
             } catch (cancel: CancellationException) {
                 error = "Connection interrupted. Check the SD card before trying again."
                 throw cancel

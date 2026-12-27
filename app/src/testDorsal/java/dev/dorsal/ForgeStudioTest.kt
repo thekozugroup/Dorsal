@@ -363,4 +363,32 @@ class ForgeStudioTest {
         assertTrue(studio.dirty)
         assertTrue(studio.items.isEmpty())
     }
+
+    @Test fun badUsbStorageIsEphemeralCredentialCheckedAndDemoOnly() = runBlocking {
+        val studio = studio()
+        studio.openBadUsb()
+        assertNotNull(studio.badUsbDraft)
+        assertNull(studio.draft)
+        studio.sendBadUsb(offline, demo = true, rpc = null)
+        assertTrue(studio.error.isNotBlank())
+        studio.editBadUsb(BadUsbDraft("Test", "REM test\nSTRING ${cloud.key}\nENTER"))
+        studio.sendBadUsb(cloud, demo = false, rpc = null)
+        assertTrue(studio.error.contains("key"))
+        assertNull(studio.review)
+        studio.editBadUsb(BadUsbDraft("Test", "REM test\nGUI r\nSTRING notepad\nENTER"))
+        studio.sendBadUsb(offline, demo = true, rpc = null)
+        assertTrue(studio.error.isEmpty())
+        assertTrue(studio.message.contains("/ext/badusb/Test.txt"))
+        assertTrue(studio.message.contains("No file was written or run"))
+        assertNull(studio.review)
+        assertFalse(studio.sending)
+        assertTrue(studio.items.isEmpty())
+        studio.prompt = "Make a QR code for Hello"
+        studio.generate(offline, demo = true)
+        assertTrue(studio.error.contains("Close the BadUSB script"))
+        assertNotNull(studio.badUsbDraft)
+        assertNull(studio.draft)
+        studio.close()
+        assertNull(studio.badUsbDraft)
+    }
 }

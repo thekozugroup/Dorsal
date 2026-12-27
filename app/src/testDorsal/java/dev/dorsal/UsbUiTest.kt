@@ -55,6 +55,10 @@ class UsbUiTest {
         assertNull(shadowOf(ui.activity).lastRequestedPermission)
     }
 
+    private fun field(label: String) = ui.onNode(
+        hasSetTextAction() and (hasText(label) or hasContentDescription(label))
+    ).performScrollTo()
+
     private fun capture(name: String) {
         val bitmap = ui.runOnIdle {
             val root = ui.activity.window.decorView
@@ -125,6 +129,41 @@ class UsbUiTest {
         ui.onNodeWithText("Verified on your Flipper.", substring = true).assertDoesNotExist()
         ui.onNodeWithText("Connect by USB").performScrollTo().assertIsEnabled()
         assertEquals(draft, model.forge.draft)
+        assertNoScan()
+    }
+
+    @Test fun badUsbScriptIsReviewedAsStorageOnlyAndSavedOverUsb() {
+        val script = "REM test\nGUI r\nSTRING notepad\nENTER"
+        ui.onNodeWithContentDescription("Forge").performClick()
+        ui.onNodeWithText("BadUSB script").performScrollTo().performClick()
+        field("File name").performTextReplacement("Test")
+        field("Script").performTextReplacement(script)
+        ui.onNodeWithText("Connect by USB").performScrollTo().assertIsEnabled().performClick()
+        settle { model.online && model.isUsb }
+        assertEquals(script, model.forge.badUsbDraft?.script)
+        assertTrue(link.files.isEmpty())
+        val before = link.writes.size
+        ui.onNodeWithText("Save script by USB").performScrollTo().assertIsEnabled().performClick()
+        val expected = ForgeFile.createBadUsb("Test", script)
+        val inDialog = hasAnyAncestor(isDialog())
+        ui.onNodeWithText("Save BadUSB script to Flipper?").assertIsDisplayed()
+        ui.onNode(hasText("This only writes the script to storage. Dorsal will not run it.") and inDialog).assertExists()
+        ui.onNode(hasText("${expected.path} · ${expected.size} B") and inDialog).assertIsDisplayed()
+        ui.onNode(hasText(script) and inDialog).assertExists()
+        assertEquals(before, link.writes.size)
+        ui.onNodeWithText("Cancel").performClick()
+        assertNull(model.forge.review)
+        assertTrue(link.files.isEmpty())
+        ui.onNodeWithText("Save script by USB").performScrollTo().performClick()
+        ui.onNodeWithText("Save script").assertIsDisplayed().performClick()
+        settle()
+        assertTrue(model.forge.error, model.forge.error.isEmpty())
+        assertArrayEquals(script.encodeToByteArray(), link.files[expected.path])
+        assertNull(link.launched)
+        assertEquals(0, link.screensStarted)
+        assertTrue(model.forge.message.contains("Saved and verified"))
+        assertTrue(model.forge.message.contains("did not run"))
+        ui.onNodeWithText("Saved and verified", substring = true).performScrollTo().assertIsDisplayed()
         assertNoScan()
     }
 

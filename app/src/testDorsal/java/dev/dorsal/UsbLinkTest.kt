@@ -44,6 +44,8 @@ internal class SimulatedUsbLink(identity: String = "usb:sample") : UsbLink {
     val files = mutableMapOf<String, ByteArray>()
     val queries = mutableListOf<Query>()
     val writes = mutableListOf<ByteArray>()
+    val commands = mutableListOf<Int>()
+    val folders = mutableSetOf<String>()
     val closed get() = lost.isCompleted
     var battery = 72
     var ignoreQuery: Query? = null
@@ -108,7 +110,8 @@ internal class SimulatedUsbLink(identity: String = "usb:sample") : UsbLink {
         }
         check(body.number() == body.available())
         val command = tag ushr 3
-        val path = if (command in listOf(11, 14, 16, 24, 28)) body.bytes(1).decodeToString() else ""
+        commands += command
+        val path = if (command in listOf(11, 13, 14, 16, 24, 28)) body.bytes(1).decodeToString() else ""
         val query = when (command) {
             5 -> Query.PING
             39 -> Query.VERSION
@@ -147,9 +150,11 @@ internal class SimulatedUsbLink(identity: String = "usb:sample") : UsbLink {
             28 -> field(29, byteArrayOf(8) + n(8192) + byteArrayOf(16) + n(4096))
             24 -> when {
                 path in files -> field(25, field(1, byteArrayOf(24) + n(files.getValue(path).size)))
-                ForgeType.entries.any { it.folder == path } -> field(25, field(1, byteArrayOf(8, 1)))
+                ForgeType.entries.any { it.folder == path } || path in folders ->
+                    field(25, field(1, byteArrayOf(8, 1)))
                 else -> byteArrayOf(16, 7) + field(4)
             }
+            13 -> { folders += path; field(4) }
             11 -> {
                 val part = ByteArrayInputStream(body.bytes(2)).bytes(4)
                 files[path] = (files[path] ?: byteArrayOf()) + part
@@ -490,6 +495,100 @@ class UsbLinkTest {
         }
         assertEquals(3, link.files.size)
         assertTrue(link.writes.all { it.size in 1..64 })
+    }
+
+    @Test fun badUsbStorageRequiresReviewAndNeverExecutes() {
+        connect()
+        val script = "REM test\n" + "STRING ${"A".repeat(40)}\n".repeat(20) + "ENTER"
+        val expected = ForgeFile.createBadUsb("Test", script)
+        model.forge.openBadUsb()
+        model.forge.editBadUsb(BadUsbDraft("Test", script))
+        val beforeWrites = link.writes.size
+        val beforeCommands = link.commands.size
+        model.sendBadUsb()
+        main.idle()
+        assertEquals(beforeWrites, link.writes.size)
+        val review = requireNotNull(model.forge.review)
+        assertTrue(review.badUsb)
+        assertEquals(expected.path, review.file.path)
+        model.confirmBlueprint(review)
+        model.confirmBlueprint(review)
+        main.idle()
+        assertTrue(model.forge.error, model.forge.error.isEmpty())
+        assertArrayEquals(script.encodeToByteArray(), link.files[expected.path])
+        assertTrue(model.forge.message.contains("Saved and verified"))
+        assertTrue(model.forge.message.contains("did not run"))
+        assertEquals(BadUsbDraft(), model.forge.badUsbDraft)
+        assertNull(link.launched)
+        assertEquals(0, link.screensStarted)
+        val used = link.commands.drop(beforeCommands)
+        assertTrue(used.toString(), used.all { it in setOf(5, 28, 24, 13, 11, 14) })
+        assertTrue(11 in used)
+        assertEquals(expected.path, review.file.path)
+    }
+
+    @Test fun staleBadUsbReviewsNeverSubmitAfterEditsSettingsContextOrReconnect() {
+        connect()
+        val script = "REM test\nGUI r\nSTRING hello\nENTER"
+        model.forge.openBadUsb()
+        model.forge.editBadUsb(BadUsbDraft("Test", script))
+        val before = link.writes.size
+        fun review(): ForgeStudio.Review {
+            model.sendBadUsb()
+            return requireNotNull(model.forge.review)
+        }
+        val edited = review()
+        model.forge.editBadUsb(BadUsbDraft("Test", script + "\nREM changed"))
+        model.confirmBlueprint(edited)
+        val replaced = review()
+        model.forge.openBadUsb()
+        model.forge.editBadUsb(BadUsbDraft("Test", script))
+        model.confirmBlueprint(replaced)
+        val settings = review()
+        model.settingsDraft = model.settings
+        model.settingsDraft = null
+        model.confirmBlueprint(settings)
+        val context = review()
+        model.clear()
+        model.confirmBlueprint(context)
+        val disconnected = review()
+        main.idle()
+        assertEquals(before, link.writes.size)
+        link.detach()
+        main.idle()
+        assertNull(model.forge.review)
+        val fresh = SimulatedUsbLink()
+        model.openCable = { fresh }
+        connect()
+        val next = review()
+        model.confirmBlueprint(disconnected)
+        main.idle()
+        assertSame(next, model.forge.review)
+        assertTrue(fresh.files.isEmpty())
+    }
+
+    @Test fun unplugDuringBadUsbWriteNeverReplaysTheScriptAfterReconnect() {
+        connect()
+        link.holdWriteAck = true
+        val script = "REM test\nGUI r\nSTRING hello\nENTER"
+        model.forge.openBadUsb()
+        model.forge.editBadUsb(BadUsbDraft("Test", script))
+        model.sendBadUsb()
+        model.confirmBlueprint(requireNotNull(model.forge.review))
+        main.idle()
+        assertTrue(model.forge.sending)
+        val path = ForgeFile.createBadUsb("Test", script).path
+        assertTrue(link.files.containsKey(path))
+        link.detach()
+        main.idleFor(40, TimeUnit.SECONDS)
+        assertTrue(model.status is ConnectionState.Error)
+        assertFalse(model.forge.sending)
+        assertTrue(model.forge.error.contains("Check"))
+        val fresh = SimulatedUsbLink()
+        model.openCable = { fresh }
+        connect()
+        assertTrue(fresh.files.isEmpty())
+        assertEquals(script, model.forge.badUsbDraft?.script)
     }
 
     @Test @Config(sdk = [26, 35])
