@@ -35,10 +35,10 @@ enum class Task(val title: String, internal val description: String = "") {
     HARDWARE("Hardware", "Read the device model, board revision, hardware target and firmware API version."),
     STATUS("Device status", "Check whether the desktop is locked and if an app is running."),
     COMPATIBILITY("Compatibility", "Check RPC version, firmware family, Momentum version and button support."),
-    FIND_PHONE("Find phone"),
-    FIND_FLIPPER("Find Flipper"),
-    SAVE_REPORT("Save report"),
-    SYNC_CLOCK("Sync clock");
+    FIND_PHONE("Find phone", "Vibrate this phone three times."),
+    FIND_FLIPPER("Find Flipper", "Play the Flipper locator alert."),
+    SAVE_REPORT("Save report", "Write a health report to the Flipper’s SD card."),
+    SYNC_CLOCK("Sync clock", "Copy this phone’s date and time to the Flipper.");
 
     val isCheck get() = this in checks
 
@@ -46,6 +46,7 @@ enum class Task(val title: String, internal val description: String = "") {
         // Only these read-only tasks can be selected by a provider or included in a summary.
         val basic = listOf(BATTERY, STORAGE, FIRMWARE, CLOCK, LINK)
         val checks: List<Task> = listOf(SUMMARY) + basic + listOf(POWER, HARDWARE, STATUS, COMPATIBILITY)
+        val actions: List<Task> = listOf(FIND_PHONE, FIND_FLIPPER, SAVE_REPORT, SYNC_CLOCK)
     }
 }
 
@@ -90,6 +91,25 @@ class PhoneAgent internal constructor(private val planner: RemotePlanner) {
         return notice + runSelected(tasks, perform)
     }
 
+    /** Ask the model for a utility proposal only. This never executes anything. */
+    suspend fun proposeAction(question: String, settings: AgentSettings): Task? {
+        coroutineContext.ensureActive()
+        val text = question.trim()
+        val lower = normalizedCommand(text)
+        if (text.isEmpty() || text.length > 1_000 || localShortcut(text) != null ||
+            diagnosticRunbookTasks(text) != null || exclusion.containsMatchIn(lower)) return null
+        if (!actionIntent.containsMatchIn(lower) && localActionProposal(lower) == null) return null
+        val local = localActionProposal(lower)
+        if (settings.provider == Provider.OFFLINE) return local
+        return try {
+            planner.proposeAction(text, settings) ?: local
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            local
+        }
+    }
+
     /** Menu shortcuts and reruns use the same deadlines as typed questions. */
     internal suspend fun runSelected(tasks: List<Task>, perform: suspend (Task) -> String): String {
         // The summary already includes every reading. Keep GATT requests in order.
@@ -125,6 +145,21 @@ private val syncClock = Regex(
     """sync (?:my |the )?(?:flipper(?: zero)?(?:['’]s)? )?(?:clock|time)(?: (?:with|to) (?:my |the )?phone)?"""
 )
 private val diagnosticRunbook = Regex("""run (?:a )?(?:health |diagnostic )?runbook""")
+private val actionIntent = Regex(
+    """\b(?:sync|fix|correct|adjust|update|save|store|export|write|find|locate|ring|vibrate|buzz|alert|wrong|incorrect|lost|missing)\b"""
+)
+private val proposedPhone = Regex(
+    """(?:ring|vibrate|buzz|locate) (?:my |the )?phone|(?:find|lost) (?:my |the )?phone|(?:my |the )?phone (?:is )?lost"""
+)
+private val proposedFlipper = Regex(
+    """(?:find|locate|ring|alert|buzz) (?:my |the )?flipper(?: zero)?|(?:my |the )?flipper(?: zero)? (?:is )?(?:lost|missing)|play (?:the )?(?:locator|find|alert) on (?:my |the )?flipper(?: zero)?"""
+)
+private val proposedClock = Regex(
+    """(?:fix|correct|adjust|update|set) (?:my |the )?(?:flipper(?: zero)? )?(?:clock|time)|(?:my |the )?(?:flipper(?: zero)? )?(?:clock|time) (?:is )?(?:wrong|incorrect|off|out of sync)"""
+)
+private val proposedReport = Regex(
+    """(?:save|write|export|store) (?:this |a |the |my )?(?:health |device )?(?:summary )?report(?: to (?:the |my )?(?:sd card|flipper))?"""
+)
 
 internal fun normalizedCommand(text: String) = text.trim().trimEnd('.', '!', '?').lowercase().replace(spaces, " ")
     .replaceFirst(courtesy, "").removeSuffix(" please")
@@ -143,6 +178,19 @@ internal fun localShortcut(text: String): Task? {
         syncClock.matches(command) -> Task.SYNC_CLOCK
         else -> null
     }
+}
+
+/** Deterministic fallback for natural action requests. Multiple or negated actions never match. */
+internal fun localActionProposal(text: String): Task? {
+    if (exclusion.containsMatchIn(text)) return null
+    val lower = normalizedCommand(text)
+    val matches = buildList {
+        if (proposedPhone.containsMatchIn(lower)) add(Task.FIND_PHONE)
+        if (proposedFlipper.containsMatchIn(lower)) add(Task.FIND_FLIPPER)
+        if (proposedClock.containsMatchIn(lower)) add(Task.SYNC_CLOCK)
+        if (proposedReport.containsMatchIn(lower)) add(Task.SAVE_REPORT)
+    }
+    return matches.singleOrNull()
 }
 
 private val words = Regex("[a-z0-9]+")

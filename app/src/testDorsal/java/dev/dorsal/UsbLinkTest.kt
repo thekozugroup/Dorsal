@@ -7,6 +7,8 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanCallback
 import android.os.Looper
 import androidx.lifecycle.viewModelScope
+import dev.dorsal.agent.AgentSettings
+import dev.dorsal.agent.Provider
 import dev.dorsal.agent.Task
 import dev.dorsal.wire.Key
 import dev.dorsal.wire.Query
@@ -51,6 +53,7 @@ internal class SimulatedUsbLink(identity: String = "usb:sample") : UsbLink {
     var ignoreQuery: Query? = null
     var declineReadings = false
     var holdWriteAck = false
+    var holdSync = false
     var screensStarted = 0
     var screensStopped = 0
     var launched: String? = null
@@ -143,7 +146,11 @@ internal class SimulatedUsbLink(identity: String = "usb:sample") : UsbLink {
                 field(33, property("firmware_version", "mntm-010"))
             }
             35 -> field(36, clock)
-            37 -> { clock = body.readBytes(); field(4) }
+            37 -> {
+                clock = body.readBytes()
+                if (holdSync) return
+                field(4)
+            }
             38 -> field(4)
             17 -> field(18)
             66 -> byteArrayOf(16, 1) + field(4)
@@ -424,6 +431,56 @@ class UsbLinkTest {
         val result = model.messages.last().reply
         assertTrue(result.contains("accepted the locator alert"))
         assertTrue(result.contains("Clock synced and verified"))
+    }
+
+    @Test fun conversationalActionRequiresOneShotApprovalBeforeRunning() {
+        connect()
+        val before = link.commands.size
+        model.ask("I think my Flipper clock is wrong")
+        main.idle()
+        val proposal = requireNotNull(model.actionProposal)
+        assertEquals(Task.SYNC_CLOCK, proposal.task)
+        assertTrue(model.messages.isEmpty())
+        assertEquals(before, link.commands.size)
+        model.approveAction(proposal)
+        model.approveAction(proposal)
+        main.idle()
+        assertNull(model.actionProposal)
+        val exchange = model.messages.single()
+        assertEquals("I think my Flipper clock is wrong", exchange.prompt)
+        assertTrue(exchange.reply.contains("Clock synced and verified"))
+        assertEquals(listOf(Task.SYNC_CLOCK), exchange.tasks)
+        assertEquals(1, link.commands.drop(before).count { it == 37 })
+        assertTrue(model.canSubmit)
+    }
+
+    @Test fun deniedOrContextChangedActionProposalsNeverRun() {
+        connect()
+        val before = link.commands.size
+        model.ask("Ring my phone")
+        main.idle()
+        val denied = requireNotNull(model.actionProposal)
+        model.denyAction(denied)
+        assertTrue(model.messages.single().reply.contains("Cancelled. Nothing ran."))
+        assertEquals(before, link.commands.size)
+        model.ask("Locate my Flipper")
+        main.idle()
+        val stale = requireNotNull(model.actionProposal)
+        model.settingsDraft = AgentSettings(Provider.OFFLINE)
+        assertNull(model.actionProposal)
+        model.approveAction(stale)
+        model.settingsDraft = null
+        main.idle()
+        assertEquals(before, link.commands.size)
+        model.ask("Ring my phone")
+        main.idle()
+        val disconnected = requireNotNull(model.actionProposal)
+        link.detach()
+        main.idle()
+        assertNull(model.actionProposal)
+        model.approveAction(disconnected)
+        main.idle()
+        assertEquals(before, link.commands.size)
     }
 
     @Test fun staleForgeReviewsNeverSubmitEvenAfterRestoringTheSameValues() {

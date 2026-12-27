@@ -196,6 +196,7 @@ internal fun DorsalApp(model: DorsalModel) {
             }
             if (page == tab && !keyboard) Dock(tab, scrollDock, ::navigate)
         }
+        ActionApprovalDialog(model)
     }
 }
 

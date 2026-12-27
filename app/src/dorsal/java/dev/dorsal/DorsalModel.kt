@@ -77,7 +77,10 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
     var settingsDraft: AgentSettings?
         get() = formDraft
         set(value) {
-            if (value != formDraft) forge.cancelReview()
+            if (value != formDraft) {
+                forge.cancelReview()
+                cancelAction()
+            }
             formDraft = value
         }
     var saving by mutableStateOf(true)
@@ -88,9 +91,21 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
         private set
     var messages by mutableStateOf(listOf<Exchange>())
         private set
-    var draft by mutableStateOf("")
+    private var draftState by mutableStateOf("")
+    var draft: String
+        get() = draftState
+        set(value) {
+            if (value != draftState) {
+                draftState = value
+                cancelAction()
+            }
+        }
     var pending by mutableStateOf<String?>(null)
         private set
+    var actionProposal by mutableStateOf<ActionProposal?>(null)
+        private set
+    private var actionEpoch = 0L
+    private var pendingAction = false
     var pin by mutableStateOf(listOf<Task>())
         private set
     var screen by mutableStateOf<ByteArray?>(null)
@@ -127,6 +142,7 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
     fun save(config: AgentSettings, done: () -> Unit) {
         if (saving || pending != null || forge.generating || forge.sending) return
         forge.cancelReview()
+        cancelAction()
         val form = settingsDraft
         saving = true
         viewModelScope.launch {
@@ -209,6 +225,7 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
 
     override fun onLost() {
         forge.disconnected()
+        cancelAction()
         book.bind(null)
         pending?.let { text ->
             if (!demo) record(text, "Connection interrupted. Check the result before trying again.",
@@ -218,6 +235,7 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
         request?.cancel()
         request = null
         pending = null
+        pendingAction = false
         display?.cancel()
         display = null
         keys?.events?.close()
@@ -248,6 +266,7 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
 
     fun clear() {
         forge.cancelReview()
+        cancelAction()
         thread = ChatBook.newId()
         messages = emptyList()
         draft = ""
@@ -257,6 +276,7 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
     fun newChat() {
         if (pending != null || messages.isEmpty()) return
         forge.cancelReview()
+        cancelAction()
         drafts[thread] = draft
         thread = ChatBook.newId()
         messages = emptyList()
@@ -271,6 +291,7 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
         if (!sameDevice(item) || !canSubmit || book.transcript.isEmpty()) return false
         if (thread != item.id) {
             forge.cancelReview()
+            cancelAction()
             drafts[thread] = draft
             thread = item.id
             messages = book.transcript
@@ -284,6 +305,7 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
     fun deleteChat(id: String?, done: () -> Unit) {
         if (pending != null) return
         forge.cancelReview()
+        cancelAction()
         book.remove(id) {
             if (id == null || thread == id) {
                 thread = ChatBook.newId()
@@ -342,6 +364,7 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
     fun forgeFromChat(text: String) {
         if (!canSubmit || forge.busy) return
         forge.cancelReview()
+        cancelAction()
         if (containsKeyIn(text)) {
             ask(text)
             return
@@ -367,20 +390,83 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
         else forge.cancelReview(review)
     }
 
+    fun cancelAction(expected: ActionProposal? = actionProposal) {
+        actionEpoch++
+        if (actionProposal === expected) actionProposal = null
+    }
+
+    fun denyAction(expected: ActionProposal) {
+        if (actionProposal !== expected) return
+        actionProposal = null
+        record(expected.prompt, "Cancelled. Nothing ran.", emptyList(), false)
+    }
+
+    fun approveAction(expected: ActionProposal) {
+        if (actionProposal !== expected) return
+        actionProposal = null
+        if (!canSubmit || screen != null || demo != expected.demo ||
+            settings != expected.settings || settingsDraft != expected.form ||
+            (!demo && (rpc == null || rpc !== expected.session))) {
+            record(expected.prompt, "Cancelled. Nothing ran.", emptyList(), false)
+            return
+        }
+        val text = expected.prompt
+        pending = text
+        pendingAction = true
+        request = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val used = mutableListOf<Task>()
+            try {
+                val check = newChecks()
+                suspend fun perform(task: Task): String {
+                    val result = check(task)
+                    used.add(result.task)
+                    return result.text
+                }
+                val answer = agent.runSelected(listOf(expected.task), ::perform)
+                ensureActive()
+                record(text, answer, used.toList(), false)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                ensureActive()
+                record(text, "Couldn’t finish. Check your Flipper and its connection.", emptyList(), false)
+            } finally {
+                if (request === coroutineContext.job) {
+                    pending = null
+                    request = null
+                    pendingAction = false
+                }
+            }
+        }
+        request?.start()
+    }
+
     fun ask(question: String, direct: List<Task> = emptyList()) {
         val text = question.trim()
         if (!canSubmit || text.isBlank()) return
         forge.cancelReview()
+        cancelAction()
         if (containsKeyIn(text)) {
             record("Question removed", "Your API key belongs in Settings. Ask again without the key.", emptyList(), false)
             return
         }
         pending = text
+        pendingAction = false
+        val epoch = actionEpoch
         request = viewModelScope.launch(start = CoroutineStart.LAZY) {
             val used = mutableListOf<Task>()
             try {
                 val launch = if (direct.isEmpty()) catalogCommand(text) else null
-                val answer = if (launch != null) {
+                val proposal = if (direct.isEmpty() && launch == null)
+                    agent.proposeAction(text, if (demo) AgentSettings() else settings) else null
+                val answer = if (proposal != null) {
+                    if (epoch != actionEpoch) {
+                        record(text, "Cancelled. Nothing ran.", emptyList(), false)
+                        return@launch
+                    }
+                    actionProposal = ActionProposal(proposal, text, settings, settingsDraft, rpc, demo)
+                    return@launch
+                } else if (launch != null) {
                     when {
                         demo -> "Demo only. Dorsal would open ${launch.title} on your Flipper."
                         screen != null -> "Stop Flipper controls before opening an app."
@@ -407,6 +493,7 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
                 if (request === coroutineContext.job) {
                     pending = null
                     request = null
+                    pendingAction = false
                 }
             }
         }
@@ -419,7 +506,9 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
         pending = null
         val job = request
         request = null
-        val action = localShortcut(prompt) != null || catalogCommand(prompt) != null
+        val action = pendingAction || localShortcut(prompt) != null || catalogCommand(prompt) != null
+        pendingAction = false
+        cancelAction()
         record(prompt, if (action) "Stopped waiting. Check the result before trying again." else "Stopped",
             emptyList(), false)
         job?.cancel()
@@ -445,6 +534,7 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
     fun startDisplay() {
         if (!canSubmit || !supportsDisplay || screen != null || display?.isActive == true) return
         forge.cancelReview()
+        cancelAction()
         displayMessage = ""
         displayBusy = true
         val blueprint = forge.pinned

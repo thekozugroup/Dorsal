@@ -135,6 +135,40 @@ class RemotePlannerTest {
         assertTrue(reads.isEmpty())
     }
 
+    @Test fun actionProposalsUseClosedUtilitySchemasAndRejectOtherShapes() = runBlocking {
+        val planner = RemotePlanner(OkHttpClient.Builder().readTimeout(5_000, TimeUnit.MILLISECONDS)
+            .addInterceptor { chain ->
+                val request = chain.request()
+                urls += request.url.toString()
+                chain.proceed(request.newBuilder().url(server.url(request.url.encodedPath)).build())
+            }.build())
+        server.enqueue(MockResponse().setBody(reply(call("sync_clock"))))
+        assertEquals(Task.SYNC_CLOCK, planner.proposeAction("Please correct my Flipper clock", settings))
+        val body = JSONObject(server.takeRequest().body.readUtf8())
+        val tools = body.getJSONArray("tools")
+        val names = (0 until tools.length()).map { index ->
+            val fn = tools.getJSONObject(index).getJSONObject("function")
+            assertEquals(0, fn.getJSONObject("parameters").getJSONObject("properties").length())
+            fn.getString("name")
+        }
+        assertEquals(Task.actions.map { it.name.lowercase() }, names)
+        assertTrue(reads.isEmpty())
+        for (calls in listOf(arrayOf(call("sync_clock"), call("find_phone")), arrayOf(call("summary")),
+            arrayOf(call("save_report"), call("save_report", "same-id")))) {
+            server.enqueue(MockResponse().setBody(reply(*calls)))
+            try {
+                planner.proposeAction("Save this report", settings)
+                fail("Unexpected action proposal")
+            } catch (_: PlanningFailure) {
+            }
+        }
+        assertTrue(reads.isEmpty())
+        val before = server.requestCount
+        for (question in listOf("Never fix my Flipper clock", "NEVER ring my phone", "Do NOT save this report"))
+            assertNull(question, agent.proposeAction(question, settings))
+        assertEquals(before, server.requestCount)
+    }
+
     @Test fun directDeepSeekUsesItsOwnOptionsAndCollapsesSummary() = runBlocking {
         server.enqueue(MockResponse().setBody(reply(call("battery"), call("summary"), call("clock"))))
         val direct = settings.copy(provider = Provider.DEEPSEEK, model = "deepseek-flash")

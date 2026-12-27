@@ -167,6 +167,30 @@ class UsbUiTest {
         assertNoScan()
     }
 
+    @Test fun conversationalActionWaitsForApprovalAndCancelRunsNothing() {
+        ui.runOnIdle { model.connectUsb() }
+        settle { model.online && model.isUsb }
+        val before = link.commands.size
+        ui.onNodeWithContentDescription("Question for Dorsal").performTextInput("I think my Flipper clock is wrong")
+        ui.onNodeWithContentDescription("Send").performClick()
+        settle { model.actionProposal != null }
+        ui.onNodeWithText("Run Sync clock?").assertIsDisplayed()
+        ui.onNodeWithText("Copy this phone", substring = true).assertExists()
+        assertEquals(before, link.commands.size)
+        ui.onNodeWithText("Cancel").performClick()
+        settle { model.actionProposal == null }
+        assertTrue(model.messages.last().reply.contains("Cancelled. Nothing ran."))
+        assertEquals(before, link.commands.size)
+        ui.onNodeWithContentDescription("Question for Dorsal").performTextInput("I think my Flipper clock is wrong")
+        ui.onNodeWithContentDescription("Send").performClick()
+        settle { model.actionProposal != null }
+        ui.onNodeWithText("Approve").assertIsDisplayed().performClick()
+        settle { model.actionProposal == null && model.pending == null && model.messages.size == 2 }
+        assertTrue(model.messages.last().reply.contains("Clock synced and verified"))
+        assertEquals(1, link.commands.drop(before).count { it == 37 })
+        assertNoScan()
+    }
+
     @Test @Config(qualifiers = "w320dp-h600dp-xhdpi")
     fun cancellingUsbFromForgePreservesDraftAndReturnsToTheSamePage() {
         RuntimeEnvironment.setFontScale(1.6f)

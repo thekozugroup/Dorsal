@@ -37,10 +37,10 @@ internal class RemotePlanner(client: OkHttpClient? = null, private val network: 
     }
 
     suspend fun select(text: String, settings: AgentSettings): List<Task> =
-        request(text, settings, false) { calls -> calls.map(::decodeFunction) }
+        request(text, settings, Toolset.READS) { calls -> calls.map(::decodeFunction) }
 
     suspend fun blueprint(text: String, settings: AgentSettings): ForgeDraft =
-        request(text, settings, true) { calls ->
+        request(text, settings, Toolset.FORGE) { calls ->
             val call = calls.singleOrNull() ?: invalidReply()
             if (call.opt("name") != "make_blueprint") invalidReply()
             val arguments = call.opt("arguments") as? String ?: invalidReply()
@@ -63,7 +63,13 @@ internal class RemotePlanner(client: OkHttpClient? = null, private val network: 
             draft
         }
 
-    private suspend fun <T> request(text: String, settings: AgentSettings, forge: Boolean,
+    /** Propose at most one utility. Nothing executes until the phone gets explicit approval. */
+    suspend fun proposeAction(text: String, settings: AgentSettings): Task? =
+        request(text, settings, Toolset.ACTIONS) { calls ->
+            decodeAction(calls.singleOrNull() ?: invalidReply())
+        }
+
+    private suspend fun <T> request(text: String, settings: AgentSettings, toolset: Toolset,
                                     decodeCalls: (List<JSONObject>) -> T): T = withContext(Dispatchers.IO) {
         val provider = settings.provider
         val model = settings.model.trim().ifEmpty { provider.defaultModel }
@@ -92,13 +98,14 @@ internal class RemotePlanner(client: OkHttpClient? = null, private val network: 
                     if (azure) header("api-key", key) else header("Authorization", "Bearer $key")
                 }
             }
-            .post(payload(text, model, provider, responses, azure || target.host == "api.openai.com", forge)
+            .post(payload(text, model, provider, responses, azure || target.host == "api.openai.com", toolset)
                 .toRequestBody("application/json".toMediaType()))
             .build()
         try {
             val client = if (provider == Provider.CUSTOM)
                 target.route(network).client(http, settings.certificate, inference = true) else http
-            decodeCalls(decode(client.newCall(request).readReply(provider), responses))
+            val maxCalls = if (toolset == Toolset.ACTIONS) 1 else Task.checks.size
+            decodeCalls(decode(client.newCall(request).readReply(provider), responses, maxCalls))
         } catch (_: InterruptedIOException) {
             throw PlanningFailure("${provider.title} timed out.")
         } catch (error: IOException) {
@@ -124,6 +131,12 @@ private const val FORGE_PROMPT = "Call make_blueprint exactly once with a title,
     "string for content. For a QR code or plain NFC note copy the user's provided text exactly into content, " +
     "use SAMSUNG and an empty buttons list. Do not write a text answer. Skip unsupported requests."
 
+private const val ACTIONS_PROMPT = "Call exactly one function if the user asks to perform a Flipper utility. " +
+    "Only propose the requested action; it will not run until the user approves it. Never answer with text. " +
+    "Skip unrelated requests or requests for several actions."
+
+private enum class Toolset { READS, FORGE, ACTIONS }
+
 private fun forgeFunction(): JSONObject {
     fun string() = JSONObject().put("type", "string")
     val fields = JSONObject().put("title", string()).put("content", string())
@@ -137,14 +150,19 @@ private fun forgeFunction(): JSONObject {
             .put("required", fields.names()).put("additionalProperties", false))
 }
 
-private fun payload(text: String, model: String, provider: Provider, responses: Boolean, openAI: Boolean, forge: Boolean): String {
+private fun payload(text: String, model: String, provider: Provider, responses: Boolean, openAI: Boolean, toolset: Toolset): String {
     val tools = JSONArray()
-    val prompt = if (forge) FORGE_PROMPT else PROMPT
+    val prompt = when (toolset) {
+        Toolset.READS -> PROMPT
+        Toolset.FORGE -> FORGE_PROMPT
+        Toolset.ACTIONS -> ACTIONS_PROMPT
+    }
     fun add(function: JSONObject) {
         tools.put(if (responses) function.put("type", "function")
             else JSONObject().put("type", "function").put("function", function))
     }
-    if (forge) add(forgeFunction()) else for (task in Task.checks) {
+    if (toolset == Toolset.FORGE) add(forgeFunction()) else for (task in
+        if (toolset == Toolset.ACTIONS) Task.actions else Task.checks) {
         val parameters = JSONObject().put("type", "object")
             .put("properties", JSONObject()).put("additionalProperties", false)
         val function = JSONObject().put("name", task.name.lowercase())
@@ -205,11 +223,11 @@ private fun invalidReply(): Nothing =
     throw PlanningFailure("The model returned an invalid response. No checks ran.", false)
 
 /** Validate the entire batch before calling any device code. Never render model text. */
-private fun decode(reply: String, responses: Boolean): List<JSONObject> {
+private fun decode(reply: String, responses: Boolean, maxCalls: Int = Task.checks.size): List<JSONObject> {
     val json = providerJson(reply)
     val root = json.nextValue() as? JSONObject ?: invalidReply()
     if (json.nextClean() != '\u0000' || !root.isNull("error")) invalidReply()
-    if (responses) return decodeResponses(root)
+    if (responses) return decodeResponses(root, maxCalls)
     val choice = root.getJSONArray("choices").getJSONObject(0)
     val message = choice.getJSONObject("message")
     if (message.opt("role") != "assistant") invalidReply()
@@ -221,7 +239,7 @@ private fun decode(reply: String, responses: Boolean): List<JSONObject> {
     if (finish == "stop" && message.isNull("tool_calls")) return emptyList()
     val calls = message.getJSONArray("tool_calls")
     if (finish == "stop" && calls.length() == 0) return emptyList()
-    if (finish != "tool_calls" || calls.length() !in 1..Task.checks.size) invalidReply()
+    if (finish != "tool_calls" || calls.length() !in 1..maxCalls) invalidReply()
     val ids = mutableSetOf<String>()
     return List(calls.length()) { index ->
         val call = calls.getJSONObject(index)
@@ -231,7 +249,7 @@ private fun decode(reply: String, responses: Boolean): List<JSONObject> {
     }
 }
 
-private fun decodeResponses(root: JSONObject): List<JSONObject> {
+private fun decodeResponses(root: JSONObject, maxCalls: Int): List<JSONObject> {
     if (root.opt("status") != "completed") invalidReply()
     val output = root.getJSONArray("output")
     val ids = mutableSetOf<String>()
@@ -243,7 +261,7 @@ private fun decodeResponses(root: JSONObject): List<JSONObject> {
                 "function_call" -> {
                     if (item.has("status") && item.opt("status") != "completed") invalidReply()
                     val id = item.opt("call_id") as? String ?: invalidReply()
-                    if (id.isBlank() || !ids.add(id) || size >= Task.checks.size) invalidReply()
+                    if (id.isBlank() || !ids.add(id) || size >= maxCalls) invalidReply()
                     add(item)
                 }
                 else -> invalidReply()
@@ -256,4 +274,10 @@ private fun decodeFunction(function: JSONObject): Task {
     val args = function.opt("arguments") as? String ?: invalidReply()
     if (args.filterNot { it.isWhitespace() } != "{}") invalidReply()
     return Task.checks.firstOrNull { it.name.lowercase() == function.opt("name") } ?: invalidReply()
+}
+
+private fun decodeAction(function: JSONObject): Task {
+    val args = function.opt("arguments") as? String ?: invalidReply()
+    if (args.filterNot { it.isWhitespace() } != "{}") invalidReply()
+    return Task.actions.firstOrNull { it.name.lowercase() == function.opt("name") } ?: invalidReply()
 }

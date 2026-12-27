@@ -144,6 +144,23 @@ class PhoneAgentTest {
         }
     }
 
+    @Test fun naturalActionRequestsProposeOneUtilityWithoutRunningIt() = runBlocking {
+        val samples = mapOf(
+            "Ring my phone" to Task.FIND_PHONE,
+            "Locate my Flipper" to Task.FIND_FLIPPER,
+            "I think my Flipper clock is wrong" to Task.SYNC_CLOCK,
+            "Please fix my Flipper time" to Task.SYNC_CLOCK,
+            "Save this health report" to Task.SAVE_REPORT
+        )
+        for ((question, expected) in samples)
+            assertEquals(question, expected, agent.proposeAction(question, local))
+        for (question in listOf(
+            "Find my phone", "Sync the clock", "Save a report",
+            "Don’t fix my clock", "Ring my phone and save this report",
+            "What can you do?", "Battery?"
+        )) assertNull(question, agent.proposeAction(question, local))
+    }
+
     @Test fun negatedQuotedAndCompoundPhrasesCannotInvokeUtilities() = runBlocking {
         for (text in listOf(
             "Don't sync", "Do not sync the clock", "Is the clock in sync?",

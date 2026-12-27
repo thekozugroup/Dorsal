@@ -27,18 +27,42 @@ import dev.dorsal.agent.Task
 import dev.dorsal.agent.localShortcut
 
 @Composable
+internal fun ActionApprovalDialog(model: DorsalModel) {
+    val proposal = model.actionProposal ?: return
+    AlertDialog(
+        onDismissRequest = { model.denyAction(proposal) },
+        title = { Text("Run ${proposal.task.title}?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(proposal.task.description)
+                Text(if (proposal.demo) "Demo only. Nothing will happen on your phone or Flipper."
+                    else "Nothing runs until you approve this action.")
+            }
+        },
+        confirmButton = {
+            FrostButton({ model.approveAction(proposal) }, enabled = model.canSubmit) { Text("Approve") }
+        },
+        dismissButton = { FrostButton({ model.denyAction(proposal) }) { Text("Cancel") } }
+    )
+}
+
+@Composable
 internal fun ColumnScope.Conversation(model: DorsalModel, draft: String, edit: (String) -> Unit,
                                        tools: () -> Unit, leave: () -> Unit, display: () -> Unit,
                                        forge: (String) -> Unit) {
     val history = rememberLazyListState()
     val focus = LocalFocusManager.current
     fun submit() {
-        if (draft.isBlank() || !model.canSubmit) return
+        val text = draft
+        if (text.isBlank() || !model.canSubmit) return
         if (asksForForge(draft)) {
             if (model.forge.busy) return
-            forge(draft)
-        } else model.ask(draft)
-        edit("")
+            edit("")
+            forge(text)
+        } else {
+            edit("")
+            model.ask(text)
+        }
         focus.clearFocus()
     }
     // Keep the reader's place across tabs and rotation. Remember only a numeric
