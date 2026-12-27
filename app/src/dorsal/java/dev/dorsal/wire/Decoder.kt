@@ -66,6 +66,7 @@ class Decoder {
 private val deviceKeys = setOf(
     "hardware_ver", "firmware_api_major", "firmware_api_minor",
     "hardware_model", "hardware_target", "firmware_version", "firmware_build_date", "firmware_origin_fork",
+    "hardware_uid", "radio_ble_mac",
 )
 private val powerKeys = setOf(
     "charge_level", "charge_state", "battery_health", "battery_temp", "battery_voltage",
@@ -254,8 +255,10 @@ private class Reader(private val bytes: ByteArray, private var pos: Int, private
                 else -> skip()
             }
         }
-        // Exclude identifiers and unexpected metadata, including control and bidi characters.
+        // Exclude unexpected metadata, control and bidi characters. Identity values have exact shapes.
         if (name !in allowed || value.isBlank() || value.any { it !in ' '..'~' }) return emptyMap()
+        if (name == "hardware_uid" && !value.matches(Regex("[0-9A-F]{16}"))) return emptyMap()
+        if (name == "radio_ble_mac" && !value.matches(Regex("[0-9A-F]{12}"))) return emptyMap()
         return mapOf(name to value)
     }
 

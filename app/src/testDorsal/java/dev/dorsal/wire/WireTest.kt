@@ -105,6 +105,25 @@ class WireTest {
         }
     }
 
+    @Test fun acceptsOnlyFirmwareShapedHardwareIdentity() {
+        fun property(name: String, value: String): ByteArray {
+            val nested = name.length + value.length + 4
+            val header = "%02x 08 02 8a 02 %02x 0a %02x".format(nested + 5, nested, name.length)
+            return hex(header) + name.encodeToByteArray() +
+                hex("12 ${value.length.toString(16).padStart(2, '0')}") + value.encodeToByteArray()
+        }
+        val uid = property("hardware_uid", "0123456789ABCDEF")
+        val mac = property("radio_ble_mac", "A1B2C3D4E5F6")
+        assertEquals(mapOf("hardware_uid" to "0123456789ABCDEF"), Decoder().feed(uid).single().values)
+        assertEquals(mapOf("radio_ble_mac" to "A1B2C3D4E5F6"), Decoder().feed(mac).single().values)
+        for (packet in listOf(
+            property("hardware_uid", "0123456789abcde"),
+            property("hardware_uid", "0123456789ABCDEG"),
+            property("radio_ble_mac", "A1:B2:C3:D4:E5:F6"),
+            property("radio_ble_mac", "A1B2C3D4E5"),
+        )) assertTrue(Decoder().feed(packet).single().values.isEmpty())
+    }
+
     @Test fun storageIs64BitAndMissingFreeSpaceMeansZero() {
         val reply = Decoder().feed(hex("11 08 03 ea 01 0c 08 80 80 80 80 40 10 80 80 80 80 20")).single()
         assertEquals(Kind.STORAGE, reply.kind)
