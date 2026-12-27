@@ -2,9 +2,9 @@
 
 Use your Flipper Zero as the interface for an assistant that runs on your Android phone. Choose a task with the physical buttons and read the result on the Flipper’s display. You can also ask a question on your phone and pin a set of checks to the hardware menu.
 
-**[Download Dorsal 0.7.8 for Android](https://github.com/thekozugroup/Dorsal/releases/download/v0.7.8/Dorsal-0.7.8.apk)** · Android 8.0 or later · [Release notes and checksum](https://github.com/thekozugroup/Dorsal/releases/tag/v0.7.8)
+**[Download Dorsal 0.7.9 for Android](https://github.com/thekozugroup/Dorsal/releases/download/v0.7.9/Dorsal-0.7.9.apk)** · Android 8.0 or later · [Release notes and checksum](https://github.com/thekozugroup/Dorsal/releases/tag/v0.7.9)
 
-**Updating from 0.7.7?** Install the APK directly over your current version. **Moving from 0.7.6 or earlier?** The signing key changed. Copy anything you need before uninstalling: uninstalling deletes local chats, settings and blueprints. Then install the APK above.
+**Updating from 0.7.7 or 0.7.8?** Install the APK directly over your current version. **Moving from 0.7.6 or earlier?** The signing key changed. Copy anything you need before uninstalling: uninstalling deletes local chats, settings and blueprints. Then install the APK above.
 
 ![Dorsal chat, conversation history, Forge, Apps and Settings](docs/screens.png)
 
@@ -28,7 +28,7 @@ The frosted dock has five icons. Each has a spoken label and a selected state. T
 
 * **Chat** lets you send a question or use the plus button for a specific task. Tap the dolphin for the current device and its physical controls.
 * **History** lets you search by device or message and read saved chats offline. Reconnect the same Flipper to continue. Use the trash button inside a conversation to delete one, or on the unfiltered list to clear all. Each deletion needs confirmation.
-* **[Forge](docs/FORGE.md)** creates editable TV remotes, QR codes and NFC notes. Try “Make an LG TV remote with volume and mute”. Save a blueprint, export the file or pin it to the Flipper menu. Demo simulates device transfers. Local saves and exports still create real files.
+* **[Forge](docs/FORGE.md)** creates and uploads files. Make editable TV remotes, QR codes and NFC notes, or enter a BadUSB script for storage only. Try “Make an LG TV remote with volume and mute”. Save a blueprint, export the file or pin it to the Flipper menu. Every upload shows the full path, size and contents for one-shot confirmation first. Demo simulates device transfers. Local saves and exports still create real files.
 * **Apps** lists [16 app shortcuts](docs/APPS.md). Search by name or filter by category. Tap an app to open a compatible installed copy on the Flipper. Most have a link to Flipper Lab. You can also type **Open Clock** or **Launch Snake**. Close Flipper controls before launching an app. Dorsal does not download or install app binaries.
 * **Settings** handles Bluetooth pairing, USB, provider setup and a five-part **Health check**. Starting a check while disconnected lets you choose the connection first. A check requested during another task runs when the Flipper is free if you stay on the page. **Clear pairing** disconnects and opens Android Bluetooth settings. Choose Forget there and on the Flipper. Chat history remains on this phone.
 
@@ -64,7 +64,7 @@ Once connected over USB or Bluetooth, you can run these 14 tasks from the hardwa
 | Save report | Saves a small, newly named health report on the SD card. Anyone with the card can read this text file. |
 | Sync the clock | Copies your phone’s local date and time to the Flipper and reads them back to verify. |
 
-Enter a local command by itself. Actions run immediately when selected. To compare the two clocks without changing either one, ask “Does the clock match my phone?” Pinning is available for checks. The locator requires an active connection and cannot locate a device that is out of range.
+Enter a local command by itself. Explicit shortcut commands run immediately when selected. Other natural requests can propose one Flipper action; Dorsal shows what it will do and waits for **Approve** before running it. **Cancel**, edits, settings changes or a disconnect discard the proposal. To compare the two clocks without changing either one, ask “Does the clock match my phone?” Pinning is available for checks. The locator requires an active connection and cannot locate a device that is out of range. “Run a diagnostic runbook” performs the read-only checks on the phone.
 
 ## Question routing and data
 
@@ -95,13 +95,13 @@ Dorsal reads up to 1 MiB of model metadata and shows the first 2,048 unique, usa
 
 Prefer HTTPS. HTTP is available over a trusted Tailscale VPN or on this phone. For example, `http://localhost:11434/v1` uses `127.0.0.1` directly. Custom keys use Bearer authentication, with an `api-key` header for Azure OpenAI hosts ending in `.openai.azure.com`. Dorsal keeps the optional `api-version` query parameter during model discovery. An Azure deployment URL uses the resource’s `/openai/models` list. If your deployment has a different name, enter it manually. Discovery accepts a single redirect from `/models` to `/models/` on the same server with the same query. Other redirects, URL credentials, arbitrary query parameters or headers, and streaming-only servers are unsupported.
 
-For device questions in cloud mode Dorsal sends the current question with routing instructions, ten check definitions and model settings in one request. If a small model returns just one of two explicitly requested checks, the phone can add the missing reading. If the model selects nothing, the phone can recognize a single direct reading, such as the installed firmware version or the response time over USB. The phone validates the whole reply before completing a plan, executes the checks in sequence and formats results locally. It can fall back to offline routing on provider errors. Forge prompts use one separate blueprint function. Menu choices, manual templates, app launches, explicit local commands and pinned checks run directly on the phone.
+For device questions in cloud mode Dorsal sends the current question with routing instructions, ten check definitions and model settings in one request. If a small model returns just one of two explicitly requested checks, the phone can add the missing reading. If the model selects nothing, the phone can recognize a single direct reading, such as the installed firmware version or the response time over USB. The phone validates the whole reply before completing a plan, executes the checks in sequence and formats results locally. It can fall back to offline routing on provider errors. Forge prompts use one separate blueprint function. Natural action requests use a separate utility-only toolset that can propose one action for approval, never execute it. Menu choices, manual templates, app launches, explicit local commands and pinned checks run directly on the phone.
 
 Device readings, pairing PINs, device IDs and earlier messages stay out of provider requests. Each question stands on its own. Avoid typing secrets into chat. The app saves one provider key, encrypted using Android Keystore. Saving **On device** removes the stored key. Model names and endpoints are stored as plain preferences. Saved check pins store task IDs only. Unsaved provider edits survive rotation in memory.
 
 Starting in 0.4.0, the phone stores up to 100 real chats with up to 200 turns each in a private SQLite database excluded from Android backups. The database uses the app sandbox and has no separate encryption layer. Each thread includes the device name and an installation-specific token for matching the same device. Demo conversations are temporary. Version 0.3.0 held conversations only in memory and has no chat archive to import.
 
-Dorsal uses dedicated requests for the listed functions. The upstream command pipeline is outside this build. Dorsal omits unrestricted execution, credential emulation, HID scripts, arbitrary radio operations, general file management, voice and glasses integration.
+Dorsal uses dedicated requests for the listed functions. The upstream command pipeline is outside this build. Forge can create and upload BadUSB script files to `/ext/badusb`, but Dorsal never runs or injects them. Unrestricted command execution, credential emulation, BadUSB execution, arbitrary radio operations, general file management, voice and glasses integration remain outside this build.
 
 ## Build and test
 

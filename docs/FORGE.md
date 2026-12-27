@@ -1,5 +1,7 @@
 # Forge
 
+Forge is for creating, validating, reviewing and uploading files to Flipper storage. It does not execute them. Use the main chat for approved Flipper actions and readings.
+
 Tap the hammer in the center of the navigation bar. A blueprint is an editable version of a file. You can create and save one before pairing a Flipper. A connected chat and the demo also recognize Forge requests.
 
 ![Forge, TV blueprint, QR editor and the Flipper review screen](forge.png)
@@ -20,6 +22,15 @@ Templates run directly on your phone. To check a server, [type a Forge request](
 * The **download arrow** exports the compiled file through Android's file picker. The folder or cloud destination you choose gets a separate, readable copy.
 * Choose **Connect by USB** or **Connect by Bluetooth** if you are offline. A connection leaves your blueprint open for review. Tap **Send by USB** or **Send to Flipper** to write this version to the SD card. Changing the copy on your phone leaves the card untouched.
 * **Try sending in demo** only previews the hardware action. Saving, deleting and exporting on your phone are real in demo mode too.
+* Before a real upload, Dorsal shows the exact path, byte count and file contents. Nothing is written until you confirm that review. Editing the blueprint, changing settings or conversations, switching links or disconnecting cancels the review.
+
+## Revise on the phone
+
+Use **Revise on this phone** for one local edit without a provider request. Examples include “Rename it to Den_2”, “switch to LG”, “remove power”, “add volume up and mute”, “set text to Hello”, and “replace text with https://example.org/visit”. BadUSB scripts are not revised by this field and are never saved to the phone blueprint archive.
+
+## BadUSB scripts
+
+Choose **BadUSB script** in Forge to enter a name and script text. Dorsal validates the name, size and script structure locally. The editor says clearly that it only saves a `.txt` script to `/ext/badusb`. Review shows the full path, byte count and exact script; confirm to upload it to Flipper storage. Dorsal does not run the script or inject keystrokes.
 
 ## Use a USB cable
 
