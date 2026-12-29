@@ -28,7 +28,9 @@ Templates run directly on your phone. To check a server, [type a Forge request](
 
 Use **Revise on this phone** to make successive local edits without provider requests. Examples include “Rename it to Den_2”, “switch to LG”, “remove power”, “add volume up and mute”, “set text to Hello”, and “replace text with https://example.org/visit”. Recent accepted exchanges stay in memory until you close the blueprint. BadUSB scripts are not revised by this field and are never saved to the phone blueprint archive.
 
-With a provider configured, **Ask [provider]** handles requests that refer to the current QR code, NFC note, or TV remote, including several edits at once. It sends the current blueprint fields and your new request, not the exchange history or Flipper data. If the proposed edit passes local validation, it updates the editor preview only. Saving or uploading still takes a separate action, and uploading still requires review.
+With a provider configured, **Ask [provider]** handles requests that refer to the current QR code, NFC note, or TV remote, including several edits at once. It sends the current blueprint fields and your new request, not the exchange history or Flipper data. A valid proposal lists the changed fields. Choose **Apply changes** to update the editor or **Discard changes** to keep the existing draft. Saving or uploading still takes a separate action, and uploading still requires review.
+
+Use **undo that** to restore the previous valid draft after a conversational edit. Undo works on the phone, even if you press **Ask [provider]**. It does not change saved, pinned or uploaded files. Manual changes, switching blueprints and changing settings clear the undo step.
 
 ## BadUSB scripts
 

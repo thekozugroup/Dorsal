@@ -155,7 +155,7 @@ internal fun ColumnScope.SavedChat(model: DorsalModel, home: () -> Unit, pair: (
         items(turns, key = { it.id }) { turn -> ChatTurn(model, turn, archived = true) }
     }
     if (model.sameDevice(chat)) {
-        Primary("Continue chat", Glyph.Chat, model.canSubmit) { if (model.resumeChat()) home() }
+        Primary("Continue chat", Glyph.Chat, model.canResumeChat(chat)) { if (model.resumeChat()) home() }
     } else if (!model.live) {
         val compact = short && (LocalDensity.current.fontScale > 1.4f || chat.device.length > 20)
         Primary(if (compact) "Connect" else "Connect ${chat.device}", Glyph.Flipper, !model.connecting, pair)

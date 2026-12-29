@@ -118,9 +118,6 @@ class ActionApprovalTest {
     @Test fun modelConversationRemembersOnlyItsOwnTurnsAndNeverUsesTheDevice() {
         saveSettings(AgentSettings(Provider.CUSTOM, "fixture-model", endpoint = "http://127.0.0.1:${server.port}/v1"))
         connect()
-        model.ask("Battery", listOf(Task.BATTERY))
-        await { model.messages.isNotEmpty() && model.pending == null }
-        val before = link.commands.size
         fun send(question: String): List<String> {
             server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
                 "data: {\"choices\":[{\"delta\":{\"content\":\"Hello back\"}}]}\n\ndata: [DONE]\n\n"))
@@ -131,12 +128,23 @@ class ActionApprovalTest {
             return (0 until messages.length()).map { messages.getJSONObject(it).getString("content") }
         }
         assertEquals(listOf("Hello"), send("Hello"))
+        model.ask("Battery", listOf(Task.BATTERY))
+        await { model.messages.size == 2 && model.pending == null }
+        val before = link.commands.size
         assertEquals(listOf("Hello", "Hello back", "Continue"), send("Continue"))
-        assertEquals("Hello back", model.textMessages.last().reply)
-        assertEquals(1, model.messages.size)
-        model.newModelChat()
+        assertEquals("Hello back", model.messages.last().reply)
+        assertEquals(listOf(true, false, true), model.messages.map { it.modelReply })
+        val expected = model.messages
+        model.newChat()
         assertEquals(listOf("Fresh start"), send("Fresh start"))
         assertEquals(1, model.messages.size)
+        model.book.search()
+        await { !model.book.loading && model.book.results.size == 2 }
+        model.book.show(model.book.results.single { it.count == 3 })
+        await { !model.book.loading }
+        assertTrue(model.resumeChat())
+        assertEquals(expected, model.messages)
+        assertEquals(listOf("After restoring"), send("After restoring"))
         assertEquals(before, link.commands.size)
     }
 
@@ -151,8 +159,8 @@ class ActionApprovalTest {
         model.settingsDraft = config.copy(model = "different-model")
         assertNull(model.pending)
         assertFalse(model.textPending)
-        assertEquals("Stopped", model.textMessages.single().reply)
-        assertTrue(model.messages.isEmpty())
+        assertEquals("Stopped", model.messages.single().reply)
+        assertTrue(model.messages.single().modelReply)
     }
 
     @Test fun pairingDuringTextConversationDoesNotDiscardTheReply() {
@@ -177,8 +185,56 @@ class ActionApprovalTest {
             connected.countDown()
         }
         await { model.pending == null }
-        assertEquals("Still here", model.textMessages.single().reply)
-        assertTrue(model.messages.isEmpty())
+        assertEquals("Still here", model.messages.single().reply)
+        assertTrue(model.messages.single().modelReply)
+    }
+
+    @Test fun deviceOutputContainingConfiguredKeyIsNotShownOrSaved() {
+        saveSettings(AgentSettings(Provider.CUSTOM, "fixture-model", "72%", "http://127.0.0.1:${server.port}/v1"))
+        connect()
+        model.ask("Battery", listOf(Task.BATTERY))
+        await { model.messages.isNotEmpty() && model.pending == null }
+        assertEquals("Reply withheld because it contains an API key.", model.messages.single().reply)
+        model.book.search()
+        await { !model.book.loading }
+        model.book.show(model.book.results.single())
+        await { !model.book.loading }
+        assertFalse(model.book.transcript.single().reply.contains("72%"))
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun draftKeyIsHiddenBeforeSaveAndRemovedFromSearchOnSave() {
+        val config = AgentSettings(Provider.CUSTOM, "fixture-model", endpoint = "http://127.0.0.1:${server.port}/v1")
+        saveSettings(config)
+        val laterKey = "synthetic-retroactive-key"
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"A fixture reply\"}}]}\n\ndata: [DONE]\n\n"))
+        model.converse("Before $laterKey after")
+        await { model.pending == null }
+        model.book.search()
+        await { !model.book.loading }
+        val chat = model.book.results.single()
+        assertTrue(chat.title.contains(laterKey))
+        model.settingsDraft = config.copy(key = laterKey)
+        assertEquals("[key withheld]", model.displayChatText(model.messages.single().prompt))
+        model.book.show(chat)
+        await { !model.book.loading }
+        assertFalse(model.book.transcript.single().prompt.contains(laterKey))
+        model.book.dismiss()
+        model.book.query = laterKey
+        model.book.search()
+        await { !model.book.loading }
+        assertTrue(model.book.results.isEmpty())
+
+        saveSettings(config.copy(key = laterKey))
+        model.book.protectCredential() // Check the stored rows, not just the display guard.
+        model.book.query = laterKey
+        model.book.search()
+        await { !model.book.loading }
+        assertTrue(model.book.results.isEmpty())
+        model.book.show(chat)
+        await { !model.book.loading }
+        assertFalse(model.book.transcript.single().prompt.contains(laterKey))
     }
 
     @Test fun checkAgainRepeatsOnlyTheLatestReadWithoutAProvider() {

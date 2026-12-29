@@ -16,6 +16,7 @@ internal class ChatBook(context: Context) : AutoCloseable {
     private var revision = 0L
     private var selection = 0L
     private var closed = false
+    private var protectedKeys = emptyList<String>()
     var query by mutableStateOf("")
     var results by mutableStateOf(emptyList<ChatSummary>())
         private set
@@ -61,12 +62,30 @@ internal class ChatBook(context: Context) : AutoCloseable {
                 "Demo", DEMO, System.currentTimeMillis(), items.size) to items
             if (samples.size > 20) samples.remove(samples.keys.first())
             changes++
-        } else if (device != null) {
-            perform({ append(id, device.name, turn, token(device.address)) }) { result ->
+        } else if (device != null || turn.modelReply) {
+            val label = History.maskCredential(device?.name ?: "Model chat", protectedKeys)
+            perform({ append(id, label, turn, device?.let { token(it.address) }.orEmpty()) }) { result ->
                 if (result.isFailure) saveError = "Couldn’t save a message. Check available phone storage."
                 else changes++
             }
         }
+    }
+
+    fun protectCredential(vararg keys: String) {
+        val next = keys.map(String::trim).filter(String::isNotEmpty).distinct().sortedByDescending(String::length)
+        if (next == protectedKeys) return
+        protectedKeys = next
+        revision++
+        results = emptyList()
+        if (next.any { it in query }) query = ""
+        val item = selected
+        if (item == null) loading = false else show(item)
+        changes++
+    }
+
+    fun scrubCredential(key: String, done: (Boolean) -> Unit) {
+        protectCredential(*(protectedKeys + key).toTypedArray())
+        perform({ scrubCredential(key) }) { done(it.isSuccess) }
     }
 
     fun leaveDemo() {
@@ -81,13 +100,17 @@ internal class ChatBook(context: Context) : AutoCloseable {
 
     fun search() {
         val text = query.trim()
+        val keys = protectedKeys
         val ticket = ++revision
         loading = true
         failure = ""
-        perform({ search(text) }) { result ->
+        perform({ search(text, keys) }) { result ->
             if (ticket != revision || selected != null || text != query.trim()) return@perform
             loading = false
-            val examples = samples.values.toList().asReversed().mapNotNull { (chat, turns) ->
+            val examples = samples.values.toList().asReversed().mapNotNull { (item, rawTurns) ->
+                val turns = rawTurns.map { it.masked(keys) }
+                val chat = item.copy(title = History.excerpt(turns.first().prompt, 72),
+                    preview = History.excerpt(turns.last().reply, 128))
                 if (text.isBlank() || chat.device.contains(text, true)) chat
                 else turns.lastOrNull { it.prompt.contains(text, true) || it.reply.contains(text, true) }
                     ?.let { turn ->
@@ -104,17 +127,18 @@ internal class ChatBook(context: Context) : AutoCloseable {
     fun show(item: ChatSummary) {
         revision++
         val ticket = ++selection
-        selected = item
+        val keys = protectedKeys
+        selected = if (keys.isEmpty()) item else item.copy(title = "", preview = "", device = History.maskCredential(item.device, keys))
         transcript = emptyList()
         failure = ""
         if (item.token == DEMO) {
             // A stale demo row can never resolve to a stored conversation.
-            transcript = samples[item.id]?.second ?: return dismiss()
+            transcript = samples[item.id]?.second?.map { it.masked(keys) } ?: return dismiss()
             loading = false
             return
         }
         loading = true
-        perform({ load(item.id) }) { result ->
+        perform({ load(item.id, keys) }) { result ->
             if (ticket != selection) return@perform
             loading = false
             transcript = result.getOrDefault(emptyList())
@@ -165,12 +189,17 @@ internal class ChatBook(context: Context) : AutoCloseable {
         samples.clear()
         results = emptyList()
         query = ""
+        protectedKeys = emptyList()
         owner = null
         deviceToken = ""
         dismiss()
         io.execute { store.close() }
         io.shutdown()
     }
+
+    private fun Exchange.masked(keys: List<String>) = copy(
+        prompt = History.maskCredential(prompt, keys), reply = History.maskCredential(reply, keys)
+    )
 
     companion object {
         const val DEMO = "sample"

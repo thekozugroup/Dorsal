@@ -134,14 +134,14 @@ internal fun DorsalApp(model: DorsalModel) {
         Viewport { scrollDock ->
             Pages(page) { shown ->
                 if (shown == Page.HOME) {
-                    if (!keyboard || !model.live) Header(model, ::devicePage, ::fresh, ::usb)
+                    if (!keyboard || !model.live) Header(model, ::devicePage, ::fresh, ::usb, modelChat)
                     when {
                         model.live -> state.SaveableStateProvider(shown.name) {
                             Conversation(model, model.draft, { model.draft = it },
                                 { page = Page.TOOLS }, ::leave, ::display, ::forgeChat,
                                 textMode = modelChat, toggleMode = { modelChat = !modelChat })
                         }
-                        (modelChat || model.textPending) && model.settings.provider != Provider.OFFLINE -> {
+                        modelChat || model.textPending -> {
                             Conversation(model, model.draft, { model.draft = it }, {}, { modelChat = false },
                                 {}, {}, textOnly = true)
                         }
@@ -197,7 +197,7 @@ internal fun DorsalApp(model: DorsalModel) {
                             Page.HISTORY -> Chats(model, { page = Page.SAVED }, ::home, compactSearch) {
                                 HistoryActions(model, shown, ::fresh, ::back)
                             }
-                            Page.SAVED -> SavedChat(model, ::home, ::devicePage)
+                            Page.SAVED -> SavedChat(model, { modelChat = model.messages.lastOrNull()?.modelReply == true || !model.live; home() }, ::devicePage)
                             Page.APPS -> Apps(model, ::devicePage, ::home, ::display, compactSearch, ::devicePage)
                             Page.FORGE -> ForgePage(model, ::find, ::usb, ::display, active = page == Page.FORGE)
                             Page.HEALTH -> HealthPage(model, checkRequested, ::home)
@@ -283,7 +283,7 @@ private fun ColumnScope.Dock(tab: Page, scroll: Boolean, select: (Page) -> Unit)
 }
 
 @Composable
-private fun Header(model: DorsalModel, device: () -> Unit, newChat: () -> Unit, usb: () -> Unit) {
+private fun Header(model: DorsalModel, device: () -> Unit, newChat: () -> Unit, usb: () -> Unit, modelChat: Boolean) {
     val short = windowHeight < 440.dp
     Row(Modifier.fillMaxWidth().padding(vertical = if (short) 0.dp else 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -306,10 +306,11 @@ private fun Header(model: DorsalModel, device: () -> Unit, newChat: () -> Unit, 
             }
             if (model.live) Mark(Glyph.Next, detail, 16.dp)
         }
-        if (model.live && model.messages.isNotEmpty()) {
+        if ((model.live || modelChat) && model.messages.isNotEmpty()) {
             Spacer(Modifier.width(10.dp))
-            Round(Glyph.New, "New chat", newChat, enabled = model.canSubmit)
-        } else if (!model.live && !model.connecting && model.status !is ConnectionState.Error) {
+            Round(Glyph.New, "New chat", newChat, enabled = model.pending == null && !model.book.deleting)
+        }
+        if (!model.live && !model.connecting && model.status !is ConnectionState.Error) {
             Spacer(Modifier.width(8.dp))
             UsbShortcut(usb)
         }

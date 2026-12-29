@@ -146,7 +146,10 @@ internal fun ForgePage(model: DorsalModel, pair: () -> Unit, usb: () -> Unit, di
         val editable = active && !forge.busy && !model.saving
         Text(if (value.type == ForgeType.REMOTE) "Try “Keep only Power and Mute” or “Switch to LG”."
             else "Try “Set text to Hello” or “Rename to Home”.", color = detail)
-        TextField(revision, { revision = it }, Modifier.fillMaxWidth(),
+        TextField(revision, {
+            forge.revisionPreview?.let(forge::discardRevision)
+            revision = it
+        }, Modifier.fillMaxWidth(),
             label = { Text(if (provider == null) "Revise on this phone" else "Request a change") },
             placeholder = { Text("Rename to Home") },
             enabled = editable, shape = RoundedCornerShape(20.dp), colors = fieldColors())
@@ -164,6 +167,18 @@ internal fun ForgePage(model: DorsalModel, pair: () -> Unit, usb: () -> Unit, di
                 forge.reviseWithProvider(revision, model.settings, model.demo) { revision = "" }
             }, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = editable && file != null && revision.isNotBlank()) {
                 Text("Ask ${provider.title}")
+            }
+            forge.revisionPreview?.let { preview ->
+                val next = preview.candidate
+                Feedback("Proposed changes · Not applied")
+                if (next.title != value.title) Text("Title: ${next.title}")
+                if (next.content != value.content) Text("Text: ${next.content}")
+                if (next.profile != value.profile) Text("TV: ${next.profile.label}")
+                if (next.buttons != value.buttons) Text("Buttons: ${next.buttons.joinToString()}")
+                Secondary({ forge.acceptRevision(preview, model.settings) },
+                    Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = editable) { Text("Apply changes") }
+                Secondary({ forge.discardRevision(preview) },
+                    Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = editable) { Text("Discard changes") }
             }
         }
         ForgeStatus(forge)

@@ -14,7 +14,8 @@ internal data class Exchange(
     val prompt: String,
     val reply: String,
     val tasks: List<Task>,
-    val fromDevice: Boolean = false
+    val fromDevice: Boolean = false,
+    val modelReply: Boolean = false
 )
 
 private class DisplayStopped : Exception()
@@ -50,6 +51,7 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
     private val privateNetwork = AndroidPrivateNetwork(app)
     internal var discovery = ModelDiscovery(network = privateNetwork)
     private var thread = ChatBook.newId()
+    private var threadDevice: FlipperDevice? = null
     private val drafts = mutableMapOf<String, String>()
     var health by mutableStateOf<Exchange?>(null)
         private set
@@ -58,8 +60,6 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
     private val agent = PhoneAgent(planner)
     internal var streaming = ChatStreaming(network = privateNetwork)
     private var textTurns = emptyList<Pair<String, String>>()
-    var textMessages by mutableStateOf(emptyList<Exchange>())
-        private set
     val forge = ForgeStudio(app, viewModelScope, planner) { settingsDraft }
     private var rpc: RpcSession? = null
     private var transport: SerialPort? = null
@@ -72,8 +72,8 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
     private var keys: DisplayKeys? = null
     private var exitRequested = false
     private var backRequested = false
-    private var lastAddress: String? = null
     private var userPin = emptyList<Task>()
+    private var savingKey = ""
     var settings by mutableStateOf(AgentSettings())
         private set
     // A provider form can contain credentials. Keep it in the ViewModel, never a saved-state Bundle.
@@ -82,15 +82,18 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
         get() = formDraft
         set(value) {
             if (value != formDraft) {
+                formDraft = value
+                book.protectCredential(settings.key, value?.key.orEmpty(), savingKey)
                 forge.cancelReview()
+                forge.resetRevisions()
                 cancelAction()
                 if (textPending) cancelQuestion()
             }
-            formDraft = value
             val key = value?.key?.trim().orEmpty()
             if (key.isNotEmpty()) {
-                if (textDraft.contains(key)) textDraft = ""
-                if (textMessages.any { it.prompt.contains(key) || it.reply.contains(key) }) resetTextChat()
+                if (draft.contains(key)) draft = ""
+                drafts.values.removeAll { it.contains(key) }
+                if (textTurns.any { it.second.contains(key) }) textTurns = emptyList()
             }
         }
     var saving by mutableStateOf(true)
@@ -118,7 +121,6 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
         private set
     var textPending by mutableStateOf(false)
         private set
-    var textDraft by mutableStateOf("")
     private var repeatableRead: Long? = null
     var actionProposal by mutableStateOf<ActionProposal?>(null)
         private set
@@ -144,13 +146,17 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
     val canConverse get() = !demo && settings.provider != Provider.OFFLINE && pending == null &&
         !saving && !displayBusy && !forge.sending && !book.deleting
 
-    fun containsKeyIn(value: String) = settings.containsKeyIn(value) || settingsDraft?.containsKeyIn(value) == true
+    fun containsKeyIn(value: String) = settings.containsKeyIn(value) || settingsDraft?.containsKeyIn(value) == true ||
+        (savingKey.isNotEmpty() && value.contains(savingKey))
+
+    fun displayChatText(value: String) = if (containsKeyIn(value)) "[key withheld]" else value
 
     init {
         viewModelScope.launch {
             val saved = withContext(Dispatchers.IO) { runCatching { preferences.load() to preferences.pinned() } }
             saved.onSuccess { (setting, tasks) ->
                 settings = setting
+                book.protectCredential(setting.key)
                 userPin = tasks
                 if (!demo) pin = tasks
             }.onFailure { settingsError = "Couldn’t read your settings. Choose a provider again." }
@@ -164,17 +170,27 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
         forge.cancelReview()
         cancelAction()
         val form = settingsDraft
+        savingKey = config.key.trim()
+        book.protectCredential(settings.key, form?.key.orEmpty(), savingKey)
         saving = true
-        viewModelScope.launch {
+        fun finish() = viewModelScope.launch {
             val saved = withContext(Dispatchers.IO) { runCatching { preferences.save(config) } }
             saving = false
+            savingKey = ""
             if (saved.isSuccess) {
                 fun sensitive(value: String) = containsKeyIn(value) || config.containsKeyIn(value)
                 if (sensitive(draft)) draft = ""
                 drafts.values.removeAll(::sensitive)
                 if (sensitive(forge.prompt)) forge.prompt = ""
                 if (settings.key != config.key) forge.clearHistory()
-                if (settings != config) resetTextChat()
+                if (settings != config) {
+                    forge.resetRevisions()
+                    textTurns = emptyList()
+                }
+                messages = messages.map { item ->
+                    item.copy(prompt = if (config.containsKeyIn(item.prompt)) "[key withheld]" else item.prompt,
+                        reply = if (config.containsKeyIn(item.reply)) "[key withheld]" else item.reply)
+                }
                 settings = config
                 settingsError = ""
                 if (settingsDraft == form) {
@@ -182,6 +198,15 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
                     done()
                 }
             } else settingsError = "Couldn’t save on this phone. Try again or use on-device mode."
+            book.protectCredential(settings.key, settingsDraft?.key.orEmpty())
+        }
+        if (savingKey.isEmpty()) finish() else book.scrubCredential(savingKey) { scrubbed ->
+            if (scrubbed) finish() else {
+                saving = false
+                savingKey = ""
+                book.protectCredential(settings.key, settingsDraft?.key.orEmpty())
+                settingsError = "Couldn’t remove the key from saved chats. Provider settings were not changed."
+            }
         }
     }
 
@@ -222,9 +247,10 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
 
     private fun bindRpc(versionLabel: String) {
         protocol = versionLabel
-        if (lastAddress != current?.address) clearDeviceChat()
-        book.bind(current?.address)
-        lastAddress = current?.address
+        val device = current
+        if (threadDevice != null && threadDevice?.address != device?.address) clear()
+        threadDevice = device
+        book.bind(device?.address)
         displayMessage = ""
     }
 
@@ -292,41 +318,45 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
 
     fun clear() {
         if (textPending) cancelQuestion()
-        resetTextChat()
-        clearDeviceChat()
-    }
-
-    private fun clearDeviceChat() {
         forge.cancelReview()
         cancelAction()
         repeatableRead = null
+        textTurns = emptyList()
         thread = ChatBook.newId()
+        threadDevice = current.takeIf { online }
         messages = emptyList()
         draft = ""
         drafts.clear()
     }
 
     fun newChat() {
-        if (pending != null || messages.isEmpty()) return
+        if (pending != null || book.deleting || messages.isEmpty()) return
         forge.cancelReview()
         cancelAction()
         drafts[thread] = draft
+        textTurns = emptyList()
         thread = ChatBook.newId()
+        threadDevice = current.takeIf { online }
         messages = emptyList()
         draft = ""
     }
 
     fun sameDevice(chat: ChatSummary): Boolean = if (demo) chat.token == ChatBook.DEMO
-        else online && chat.token.isNotBlank() && chat.token == book.deviceToken
+        else chat.token.isEmpty() || (online && chat.token == book.deviceToken)
+
+    fun canResumeChat(chat: ChatSummary): Boolean = sameDevice(chat) &&
+        !saving && pending == null && !book.deleting && !displayBusy && !forge.sending
 
     fun resumeChat(): Boolean {
         val item = book.selected ?: return false
-        if (!sameDevice(item) || !canSubmit || book.transcript.isEmpty()) return false
+        if (!canResumeChat(item) || book.transcript.isEmpty()) return false
         if (thread != item.id) {
             forge.cancelReview()
             cancelAction()
             drafts[thread] = draft
+            textTurns = emptyList() // A restored transcript is local until a new model exchange succeeds.
             thread = item.id
+            threadDevice = current.takeIf { online }
             messages = book.transcript
             sequence = maxOf(sequence, messages.maxOf { it.id })
             draft = drafts.remove(thread).orEmpty()
@@ -341,7 +371,9 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
         cancelAction()
         book.remove(id) {
             if (id == null || thread == id) {
+                textTurns = emptyList()
                 thread = ChatBook.newId()
+                threadDevice = current.takeIf { online }
                 messages = emptyList()
                 draft = ""
                 health = null
@@ -365,11 +397,13 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
         }
     }
 
-    private fun record(question: String, answer: String, tasks: List<Task>, physical: Boolean) {
-        val item = Exchange(++sequence, question, answer, tasks, physical)
+    private fun record(question: String, answer: String, tasks: List<Task>, physical: Boolean, modelReply: Boolean = false) {
+        val prompt = if (containsKeyIn(question)) "Question removed" else question
+        val reply = if (containsKeyIn(answer)) "Reply withheld because it contains an API key." else answer
+        val item = Exchange(++sequence, prompt, reply, tasks, physical, modelReply)
         messages = messages.takeLast(199) + item
-        if (tasks == listOf(Task.SUMMARY) || question == "Health check") health = item
-        book.append(thread, current, demo, item)
+        if (!modelReply && (tasks == listOf(Task.SUMMARY) || question == "Health check")) health = item
+        book.append(thread, threadDevice, demo, item)
     }
 
     private fun newChecks(physical: Boolean = false): suspend (Task) -> CheckResult {
@@ -489,7 +523,7 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
         pendingAction = false
         val epoch = actionEpoch
         val repeat = direct.isEmpty() && normalizedCommand(text) == "check again"
-        val previous = if (repeat) messages.lastOrNull()?.takeIf { it.id == repeatableRead }?.tasks.orEmpty()
+        val previous = if (repeat) messages.lastOrNull { !it.modelReply }?.takeIf { it.id == repeatableRead }?.tasks.orEmpty()
             else emptyList()
         request = viewModelScope.launch(start = CoroutineStart.LAZY) {
             val used = mutableListOf<Task>()
@@ -544,21 +578,11 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
         request?.start()
     }
 
-    /** Text-only conversation sends only prior turns from this mode, never Flipper readings or tool results. */
-    private fun resetTextChat() {
-        textTurns = emptyList()
-        textMessages = emptyList()
-        textDraft = ""
-    }
-
-    fun newModelChat() {
-        if (canConverse) resetTextChat()
-    }
-
     private fun recordText(prompt: String, reply: String) {
-        textMessages = textMessages.takeLast(19) + Exchange(++sequence, prompt, reply, emptyList())
+        record(prompt, reply, emptyList(), physical = false, modelReply = true)
     }
 
+    /** Only successful model exchanges in this thread can become provider context. */
     fun converse(question: String) {
         val text = question.trim()
         if (!canConverse || text.isBlank() || text.length > 1000) return

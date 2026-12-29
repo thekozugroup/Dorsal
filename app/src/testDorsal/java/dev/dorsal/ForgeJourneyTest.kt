@@ -4,6 +4,7 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Looper
+import androidx.compose.runtime.MutableState
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
@@ -13,6 +14,8 @@ import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
+import dev.dorsal.agent.AgentSettings
+import dev.dorsal.agent.Provider
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -24,6 +27,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
@@ -163,6 +167,41 @@ class ForgeJourneyTest {
         action("Apply").assertIsNotEnabled()
         ui.onNodeWithText("You: rename to Home").assertDoesNotExist()
         assertTrue(studio.items.isEmpty())
+    }
+
+    @Test fun askShowsAllChangesBeforeAcceptanceAndUndoStaysLocal() {
+        forge()
+        val note = ForgeDraft("Card", ForgeType.NFC, content = "Hello")
+        val suggested = note.copy(title = "Entry", content = "Entry")
+        val cloud = AgentSettings(Provider.OPENAI, key = "fixture-key-123")
+        var calls = 0
+        ui.runOnIdle {
+            ReflectionHelpers.setField(studio, "planner", blueprintPlanner { calls++; suggested })
+            ReflectionHelpers.getField<MutableState<AgentSettings>>(model, "settings\$delegate").value = cloud
+            studio.open(note)
+        }
+        fun ask(text: String) {
+            field("Request a change").performTextReplacement(text)
+            action("Ask ${cloud.provider.title}").performClick()
+            settle()
+        }
+        ask("Call it Entry")
+        action("Title: Entry")
+        action("Text: Entry")
+        assertEquals(note, studio.draft)
+        action("Discard changes").performClick()
+        assertEquals(note, studio.draft)
+        assertTrue(studio.history.isEmpty())
+        ask("Call it Entry")
+        action("Apply changes").performClick()
+        assertEquals(suggested, studio.draft)
+        action("Renamed the blueprint. Updated the NFC note text.")
+        ask("undo that")
+        action("Undid the last revision on this phone.")
+        assertEquals(note, studio.draft)
+        assertEquals(2, calls)
+        assertTrue(studio.items.isEmpty())
+        assertNull(studio.review)
     }
 
     @Test fun anOversizedPromptCanBeShortenedWithoutReplacingTheEntireMessage() {

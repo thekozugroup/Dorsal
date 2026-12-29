@@ -32,7 +32,7 @@ internal data class ChatSummary(
 internal class History(
     context: Context,
     private val now: () -> Long = System::currentTimeMillis
-) : SQLiteOpenHelper(context.applicationContext, "dorsal-history.db", null, 1) {
+) : SQLiteOpenHelper(context.applicationContext, "dorsal-history.db", null, 2) {
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
     }
@@ -53,15 +53,18 @@ internal class History(
                 chat TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
                 turn INTEGER NOT NULL, prompt TEXT NOT NULL, reply TEXT NOT NULL,
                 tasks TEXT NOT NULL, physical INTEGER NOT NULL, search_text TEXT NOT NULL,
+                model_reply INTEGER NOT NULL DEFAULT 0,
                 UNIQUE(chat, turn)
             )"""
         )
         db.execSQL("CREATE INDEX turns_by_chat ON turns(chat, seq)")
     }
 
-    // 0.3.0 kept turns only in memory. No older database exists to migrate.
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        throw SQLiteException("Missing chat migration from $oldVersion to $newVersion")
+        if (oldVersion != 1 || newVersion != 2) {
+            throw SQLiteException("Missing chat migration from $oldVersion to $newVersion")
+        }
+        db.execSQL("ALTER TABLE turns ADD COLUMN model_reply INTEGER NOT NULL DEFAULT 0")
     }
 
     private val installationKey by lazy {
@@ -88,6 +91,7 @@ internal class History(
         val reply = redact(exchange.reply)
         val tasks = exchange.tasks.joinToString(",") { it.name }
         val physical = if (exchange.fromDevice) 1 else 0
+        val modelReply = if (exchange.modelReply) 1 else 0
         writableDatabase.transaction {
             val owner = rawQuery("SELECT token FROM chats WHERE id=?", arrayOf(id)).use {
                 if (it.moveToFirst()) it.getString(0) else null
@@ -101,22 +105,29 @@ internal class History(
                 metadata.put("latest", 0L)
                 insertOrThrow("chats", null, metadata)
             } else {
-                check(owner == token) { "Chat belongs to another device" }
+                if (owner != token) {
+                    check(owner.isEmpty() && token.isNotEmpty() && rawQuery(
+                        "SELECT 1 FROM turns WHERE chat=? AND model_reply=0 LIMIT 1", arrayOf(id)
+                    ).use { !it.moveToFirst() }) { "Chat belongs to another device" }
+                    metadata.put("token", token)
+                }
                 // A retry is idempotent. Never overwrite a different turn after a restart.
                 rawQuery(
-                    "SELECT prompt,reply,tasks,physical FROM turns WHERE chat=? AND turn=?",
+                    "SELECT prompt,reply,tasks,physical,model_reply FROM turns WHERE chat=? AND turn=?",
                     arrayOf(id, exchange.id.toString())
                 ).use {
                     if (it.moveToFirst()) {
                         check(it.getString(0) == prompt && it.getString(1) == reply &&
-                            it.getString(2) == tasks && it.getInt(3) == physical) { "Chat turn ID conflict" }
+                            it.getString(2) == tasks && it.getInt(3) == physical &&
+                            it.getInt(4) == modelReply) { "Chat turn ID conflict" }
                         return@transaction
                     }
                 }
             }
             val sequence = insertOrThrow("turns", null, contentValuesOf(
                 "chat" to id, "turn" to exchange.id, "prompt" to prompt, "reply" to reply,
-                "tasks" to tasks, "physical" to physical, "search_text" to (fold(prompt) + "\n" + fold(reply))
+                "tasks" to tasks, "physical" to physical, "model_reply" to modelReply,
+                "search_text" to (fold(prompt) + "\n" + fold(reply))
             ))
             metadata.put("latest", sequence)
             update("chats", metadata, "id=?", arrayOf(id))
@@ -135,8 +146,9 @@ internal class History(
     fun list(): List<ChatSummary> = search("")
 
     /** Literal substring search. SQLite's built-in lower() only folds ASCII. */
-    fun search(query: String): List<ChatSummary> {
+    fun search(query: String, protectedKeys: List<String> = emptyList()): List<ChatSummary> {
         val term = fold(query)
+        if (protectedKeys.isNotEmpty() && term.isNotEmpty()) return protectedSearch(term, protectedKeys)
         val matchingTurn = if (term.isEmpty()) "c.latest" else
             """CASE WHEN instr(c.device_key,?)>0 THEN c.latest ELSE
                 (SELECT max(seq) FROM turns WHERE chat=c.id AND instr(search_text,?)>0) END"""
@@ -151,32 +163,86 @@ internal class History(
         ).use { rows ->
             buildList {
                 while (rows.moveToNext()) {
-                    val prompt = rows.getString(6)
-                    val reply = rows.getString(7)
-                    val byQuestion = term.isNotEmpty() && term in fold(prompt)
-                    val byTurn = byQuestion || (term.isNotEmpty() && term in fold(reply))
-                    val title = excerpt(rows.getString(4), 72).ifBlank { "Chat" }
-                    val showQuestion = byQuestion && term !in fold(title)
-                    add(ChatSummary(
-                        id = rows.getString(0), device = rows.getString(1), token = rows.getString(2),
-                        updatedAt = rows.getLong(3), title = title,
-                        preview = excerpt(if (showQuestion) prompt else reply, 128, term),
-                        count = rows.getInt(8), matchedId = if (byTurn) rows.getLong(5) else null
-                    ))
+                    val prompt = maskCredential(rows.getString(6), protectedKeys)
+                    val reply = maskCredential(rows.getString(7), protectedKeys)
+                    add(summary(rows.getString(0), maskCredential(rows.getString(1), protectedKeys), rows.getString(2),
+                        rows.getLong(3), rows.getInt(8), maskCredential(rows.getString(4), protectedKeys),
+                        rows.getLong(5), prompt, reply, term))
                 }
             }
         }
     }
 
-    fun load(id: String): List<Exchange> = readableDatabase.rawQuery(
-        "SELECT turn,prompt,reply,tasks,physical FROM turns WHERE chat=? ORDER BY seq", arrayOf(id)
+    // Draft protection matches the masked text without changing the persistent search index.
+    private fun protectedSearch(term: String, keys: List<String>): List<ChatSummary> = readableDatabase.rawQuery(
+        """SELECT c.id,c.device,c.token,c.stamp,t.turn,t.prompt,t.reply
+            FROM chats c JOIN turns t ON t.chat=c.id ORDER BY c.latest DESC,t.seq DESC""", null
+    ).use { rows ->
+        buildList {
+            var more = rows.moveToFirst()
+            while (more) {
+                val id = rows.getString(0)
+                val device = maskCredential(rows.getString(1), keys)
+                val token = rows.getString(2)
+                val stamp = rows.getLong(3)
+                val byDevice = term.isEmpty() || term in fold(device)
+                var count = 0
+                var opening: String
+                var match: Triple<Long, String, String>? = null
+                do {
+                    opening = maskCredential(rows.getString(5), keys)
+                    val reply = maskCredential(rows.getString(6), keys)
+                    if (match == null && (byDevice || term in fold(opening) || term in fold(reply))) {
+                        match = Triple(rows.getLong(4), opening, reply)
+                    }
+                    count++
+                    more = rows.moveToNext()
+                } while (more && rows.getString(0) == id)
+                match?.let { (turn, prompt, reply) ->
+                    add(summary(id, device, token, stamp, count, opening, turn, prompt, reply, term))
+                }
+            }
+        }
+    }
+
+    fun load(id: String, protectedKeys: List<String> = emptyList()): List<Exchange> = readableDatabase.rawQuery(
+        "SELECT turn,prompt,reply,tasks,physical,model_reply FROM turns WHERE chat=? ORDER BY seq", arrayOf(id)
     ).use { rows ->
         buildList {
             while (rows.moveToNext()) {
                 val tasks = rows.getString(3).split(',').mapNotNull { name ->
                     Task.entries.find { it.name == name }
                 }
-                add(Exchange(rows.getLong(0), rows.getString(1), rows.getString(2), tasks, rows.getInt(4) != 0))
+                add(Exchange(rows.getLong(0), maskCredential(rows.getString(1), protectedKeys),
+                    maskCredential(rows.getString(2), protectedKeys), tasks,
+                    rows.getInt(4) != 0, modelReply = rows.getInt(5) != 0))
+            }
+        }
+    }
+
+    fun scrubCredential(key: String) {
+        val exact = key.trim()
+        if (exact.isEmpty()) return
+        val keys = listOf(exact)
+        writableDatabase.transaction {
+            val affected = rawQuery(
+                "SELECT seq,prompt,reply FROM turns WHERE instr(prompt,?)>0 OR instr(reply,?)>0",
+                arrayOf(exact, exact)
+            ).use { rows ->
+                buildList {
+                    while (rows.moveToNext()) add(Triple(rows.getLong(0),
+                        maskCredential(rows.getString(1), keys), maskCredential(rows.getString(2), keys)))
+                }
+            }
+            for ((seq, prompt, reply) in affected) {
+                update("turns", contentValuesOf("prompt" to prompt, "reply" to reply,
+                    "search_text" to (fold(prompt) + "\n" + fold(reply))), "seq=?", arrayOf(seq.toString()))
+            }
+            val devices = rawQuery("SELECT id,device FROM chats WHERE instr(device,?)>0", arrayOf(exact)).use { rows ->
+                buildList { while (rows.moveToNext()) add(rows.getString(0) to maskCredential(rows.getString(1), keys)) }
+            }
+            for ((id, label) in devices) {
+                update("chats", contentValuesOf("device" to label, "device_key" to fold(label)), "id=?", arrayOf(id))
             }
         }
     }
@@ -202,6 +268,23 @@ internal class History(
         }
 
         private fun fold(value: String) = whitespace.replace(value, " ").trim().lowercase(Locale.ROOT)
+
+        internal fun maskCredential(value: String, keys: List<String>): String {
+            val replacement = if (keys.any { it in "[key]" }) "" else "[key]"
+            return keys.fold(value) { text, key -> text.replace(key, replacement) }
+        }
+
+        private fun summary(
+            id: String, device: String, token: String, stamp: Long, count: Int, opening: String,
+            turn: Long, prompt: String, reply: String, term: String
+        ): ChatSummary {
+            val byQuestion = term.isNotEmpty() && term in fold(prompt)
+            val byTurn = byQuestion || (term.isNotEmpty() && term in fold(reply))
+            val title = excerpt(opening, 72).ifBlank { "Chat" }
+            val showQuestion = byQuestion && term !in fold(title)
+            return ChatSummary(id, title, excerpt(if (showQuestion) prompt else reply, 128, term),
+                device, token, stamp, count, if (byTurn) turn else null)
+        }
 
         fun excerpt(value: String, size: Int, match: String = ""): String {
             val text = whitespace.replace(value, " ").trim()

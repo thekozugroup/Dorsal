@@ -57,23 +57,22 @@ internal fun ColumnScope.Conversation(model: DorsalModel, deviceDraft: String, e
     val textAvailable = !model.demo && model.settings.provider != Provider.OFFLINE
     val conversational = if (model.pending != null && !textOnly) model.textPending
         else textOnly || (textMode && textAvailable)
-    val draft = if (conversational) model.textDraft else deviceDraft
-    fun edit(value: String) { if (conversational) model.textDraft = value else editDevice(value) }
-    val pending = model.pending.takeIf { model.textPending == conversational }
+    val draft = deviceDraft
+    val pending = model.pending
     val canSend = if (conversational) model.canConverse else model.canSubmit
-    val messages = if (conversational) model.textMessages else model.messages
+    val messages = model.messages
     fun submit() {
         val text = draft
         if (text.isBlank() || !canSend) return
         if (conversational) {
-            edit("")
+            editDevice("")
             model.converse(text)
         } else if (asksForForge(text)) {
             if (model.forge.busy) return
-            edit("")
+            editDevice("")
             forge(text)
         } else {
-            edit("")
+            editDevice("")
             model.ask(text)
         }
         focus.clearFocus()
@@ -124,13 +123,13 @@ internal fun ColumnScope.Conversation(model: DorsalModel, deviceDraft: String, e
                 }
             }
             items(messages.asReversed(), key = { it.id }) { item ->
-                ChatTurn(model, item, textOnly = conversational, modifier = Modifier.animateItem(fadeInSpec = tween(140),
+                ChatTurn(model, item, modifier = Modifier.animateItem(fadeInSpec = tween(140),
                     placementSpec = tween(180), fadeOutSpec = null))
             }
         }
     } else if (conversational) {
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Text("Ask a question, then follow up. This conversation stays open for this session.",
+            Text("Ask a question, then follow up. Finished turns are saved on this phone.",
                 color = detail, textAlign = TextAlign.Center)
         }
     } else {
@@ -176,23 +175,21 @@ internal fun ColumnScope.Conversation(model: DorsalModel, deviceDraft: String, e
     val canStop = pending != null && !model.displayBusy
     var focused by remember { mutableStateOf(false) }
     val notice = model.assistantNotice
-    if (textAvailable) {
+    if (textAvailable || textOnly) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FrostButton(if (textOnly) leave else toggleMode, enabled = model.pending == null) {
                 Text(if (textOnly) "Back to connection" else if (conversational) "Use Flipper tools" else "Start model conversation")
             }
-            if (conversational && messages.isNotEmpty()) {
-                FrostButton(model::newModelChat, enabled = canSend) { Text("New model chat") }
-            }
         }
-        if (conversational) Text("Recent conversation turns go to ${model.settings.provider.title}. No device access.",
-            fontSize = 13.sp, color = detail)
+        if (conversational) Text(
+            if (textAvailable) "Sends to ${model.settings.provider.title} with recent model turns, never tool results."
+            else "Set up a model provider to continue.", fontSize = 13.sp, color = detail)
     }
     if (notice != null) Text(notice, Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
         fontSize = 13.sp, lineHeight = 17.sp, color = accent)
     Row(Modifier.fillMaxWidth().padding(top = if (dense) 4.dp else 8.dp, bottom = if (dense) 4.dp else 12.dp),
         verticalAlignment = Alignment.Bottom) {
-        if (!conversational) {
+        if (model.live) {
             Round(Glyph.Plus, "Choose a tool", tools, enabled = model.canSubmit)
             Spacer(Modifier.width(8.dp))
         }
@@ -200,7 +197,7 @@ internal fun ColumnScope.Conversation(model: DorsalModel, deviceDraft: String, e
             .background(if (focused) activeFill else glass)
             .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            BasicTextField(draft, { if (it.length <= 1000) edit(it) },
+            BasicTextField(draft, { if (it.length <= 1000) editDevice(it) },
                 Modifier.weight(1f).onFocusChanged { focused = it.isFocused }
                     .padding(end = 4.dp, top = 8.dp, bottom = 8.dp)
                     .semantics {
@@ -219,7 +216,8 @@ internal fun ColumnScope.Conversation(model: DorsalModel, deviceDraft: String, e
                     }
                 })
             if (canStop) Round(Glyph.Stop, "Stop question", model::cancelQuestion, filled = true)
-            else Round(Glyph.Arrow, "Send", ::submit, filled = true,
+            else Round(Glyph.Arrow, if (conversational && textAvailable) "Send to ${model.settings.provider.title}" else "Send",
+                ::submit, filled = true,
                 enabled = draft.isNotBlank() && canSend &&
                     (conversational || !(model.forge.busy && asksForForge(draft))))
         }
@@ -235,32 +233,32 @@ private fun Question(text: String) {
 }
 
 @Composable
-internal fun ChatTurn(model: DorsalModel, item: Exchange, modifier: Modifier = Modifier, archived: Boolean = false,
-                      textOnly: Boolean = false) {
+internal fun ChatTurn(model: DorsalModel, item: Exchange, modifier: Modifier = Modifier, archived: Boolean = false) {
     Column(modifier.fillMaxWidth()) {
         if (item.fromDevice) Text("From Flipper", Modifier.align(Alignment.End).padding(bottom = 4.dp),
             color = detail, fontSize = 13.sp)
-        Question(item.prompt)
+        else if (item.modelReply) Text("Model conversation", Modifier.align(Alignment.End).padding(bottom = 4.dp),
+            color = detail, fontSize = 13.sp)
+        Question(model.displayChatText(item.prompt))
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.Bottom) {
             Dolphin(32.dp)
             Spacer(Modifier.width(8.dp))
-            Text(item.reply, Modifier.weight(1f, fill = false).background(glass, RoundedCornerShape(22.dp,22.dp,22.dp,6.dp))
+            Text(model.displayChatText(item.reply), Modifier.weight(1f, fill = false).background(glass, RoundedCornerShape(22.dp,22.dp,22.dp,6.dp))
                 .padding(horizontal = 16.dp, vertical = if (windowHeight < 440.dp) 8.dp else 12.dp)
                 .semantics {
-                    val turns = if (textOnly) model.textMessages else model.messages
-                    if (!archived && item.id == turns.lastOrNull()?.id) liveRegion = LiveRegionMode.Polite
+                    if (!archived && item.id == model.messages.lastOrNull()?.id) liveRegion = LiveRegionMode.Polite
                 })
         }
-        if (!textOnly && !archived && !item.fromDevice && item.tasks.isNotEmpty()) {
+        if (!archived && !item.fromDevice && item.tasks.isNotEmpty()) {
             Text("Tools used: ${item.tasks.joinToString { it.title }}",
                 Modifier.padding(start = 40.dp, top = 6.dp), color = detail, fontSize = 13.sp)
         }
-        if (textOnly || archived || item.tasks.any { !it.isCheck } || localShortcut(item.prompt) != null ||
+        if (item.modelReply || archived || item.tasks.any { !it.isCheck } || localShortcut(item.prompt) != null ||
             catalogCommand(item.prompt) != null || asksForForge(item.prompt)) return@Column
         FlowRow(Modifier.padding(start = 40.dp, top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        val pinned = item.tasks.isNotEmpty() && model.pin == item.tasks
+            val pinned = item.tasks.isNotEmpty() && model.pin == item.tasks
             if (item.tasks.isNotEmpty() && model.screen == null) {
                 FrostButton({ model.changePin(if (pinned) emptyList() else item.tasks) }, enabled = !model.displayBusy) {
                     Mark(if (pinned) Glyph.Check else Glyph.Pin, accent, 16.dp)

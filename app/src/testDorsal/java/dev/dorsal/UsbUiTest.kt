@@ -8,7 +8,12 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
+import dev.dorsal.agent.AgentSettings
+import dev.dorsal.agent.Provider
+import dev.dorsal.agent.Task
 import kotlinx.coroutines.awaitCancellation
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -68,6 +73,32 @@ class UsbUiTest {
         file.parentFile?.mkdirs()
         file.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         bitmap.recycle()
+    }
+
+    @Test fun modelAndDeviceTurnsShareOneChatAcrossRecreation() = MockWebServer().use { server ->
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"Mock model reply\"}}]}\n\ndata: [DONE]\n\n"))
+        ui.runOnIdle {
+            model.save(AgentSettings(Provider.CUSTOM, "fixture-model", endpoint = server.url("/v1").toString())) {}
+        }
+        settle { model.canConverse }
+        ui.onNodeWithText("Start model conversation").performClick()
+        ui.onNodeWithContentDescription("Question for Dorsal").performTextInput("Hello")
+        ui.onNodeWithContentDescription("Send to Custom").performClick()
+        settle { model.messages.size == 1 && !model.textPending }
+        ui.onNodeWithText("Mock model reply").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Connect by USB").performClick()
+        settle { model.online }
+        ui.onNodeWithContentDescription("Chat").performClick()
+        ui.onNodeWithContentDescription("Choose a tool").performClick()
+        ui.onNodeWithText(Task.BATTERY.title).performScrollTo().performClick()
+        settle { model.messages.size == 2 && model.pending == null }
+        ui.activityRule.scenario.recreate()
+        settle { model.online }
+        ui.onNodeWithContentDescription("Send to Custom").assertExists()
+        ui.onNodeWithText("Tools used: ${Task.BATTERY.title}").assertExists()
+        ui.onNodeWithText("Mock model reply").assertExists()
+        assertEquals(1, server.requestCount)
     }
 
     @Test @Config(sdk = [26, 35], qualifiers = "w320dp-h600dp-night-mdpi")

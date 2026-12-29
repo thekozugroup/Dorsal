@@ -66,7 +66,7 @@ internal class ChatStreaming(client: OkHttpClient? = null, private val network: 
             .put(if (responses) "input" else "messages", messages)
             .put(if (responses) "max_output_tokens" else if (azure || provider == Provider.OPENAI ||
                 target.host == "api.openai.com") "max_completion_tokens" else "max_tokens", 2_048)
-        if (responses) body.put("store", false)
+        if (responses || provider == Provider.OPENAI) body.put("store", false)
         val request = Request.Builder().url(target).header("Accept", "text/event-stream").apply {
             if (key.isNotEmpty()) {
                 if (azure) header("api-key", key) else header("Authorization", "Bearer $key")
@@ -152,7 +152,14 @@ private suspend fun BufferedSource.readChat(
                 else -> null
             }
         } else {
-            frame.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")?.opt("content") as? String
+            val choice = frame.optJSONArray("choices")?.optJSONObject(0)
+            when (choice?.opt("finish_reason")) {
+                null, JSONObject.NULL, "stop" -> Unit
+                "length" -> throw PlanningFailure("The provider stopped before finishing the reply because it reached a length limit.")
+                "content_filter" -> throw PlanningFailure("The provider filtered the reply.")
+                else -> invalidChatReply()
+            }
+            choice?.optJSONObject("delta")?.opt("content") as? String
         }
         if (!delta.isNullOrEmpty()) {
             if (text.length + delta.length > MAX_TEXT) invalidChatReply()

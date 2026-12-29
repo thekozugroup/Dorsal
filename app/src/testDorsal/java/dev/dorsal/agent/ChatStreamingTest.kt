@@ -5,6 +5,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONObject
@@ -23,6 +27,7 @@ class ChatStreamingTest {
 
     private fun event(json: String) = "data: $json\r\n\r\n"
     private fun delta(text: String) = event("""{"choices":[{"delta":{"content":${JSONObject.quote(text)}}}]}""")
+    private fun finish(reason: String) = event("""{"choices":[{"delta":{},"finish_reason":"$reason"}]}""")
     private fun response(body: String) = MockResponse().addHeader("Content-Type", "text/event-stream").setBody(body)
 
     @Test fun sendsOrderedHistoryAndStreamsOnlyPublicText() = runBlocking {
@@ -37,6 +42,7 @@ class ChatStreamingTest {
         val payload = JSONObject(request.body.readUtf8())
         assertTrue(payload.getBoolean("stream"))
         assertFalse(payload.has("tools"))
+        assertFalse(payload.has("store"))
         val messages = payload.getJSONArray("messages")
         assertEquals(listOf("user", "assistant", "user"), (0..2).map { messages.getJSONObject(it).getString("role") })
         assertEquals(listOf("Hey", "Hello", "Again?"), (0..2).map { messages.getJSONObject(it).getString("content") })
@@ -70,6 +76,31 @@ class ChatStreamingTest {
         }.exceptionOrNull()
         assertEquals("The provider returned sensitive text.", (draftFailure as PlanningFailure).hint)
         assertEquals(listOf("Safe "), updates)
+    }
+
+    @Test fun rejectsUnsuccessfulTerminalReasonsEvenWithDone() = runBlocking {
+        for ((reason, hint) in listOf(
+            "length" to "The provider stopped before finishing the reply because it reached a length limit.",
+            "content_filter" to "The provider filtered the reply.",
+            "tool_calls" to "The provider returned an incomplete or invalid chat reply."
+        )) {
+            server.enqueue(response(delta("partial") + finish(reason) + event("[DONE]")))
+            val failure = runCatching { client.reply(emptyList(), "Question", settings) {} }.exceptionOrNull()
+            assertEquals(reason, hint, (failure as PlanningFailure).hint)
+        }
+    }
+
+    @Test fun officialOpenAiDisablesStorageAndAcceptsStopFollowedByDone() = runBlocking {
+        val offlineClient = ChatStreaming(OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val body = okio.Buffer()
+            requireNotNull(request.body).writeTo(body)
+            assertEquals("api.openai.com", request.url.host)
+            assertFalse(JSONObject(body.readUtf8()).getBoolean("store"))
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body((delta("complete") + finish("stop") + event("[DONE]")).toResponseBody()).build()
+        }.build())
+        assertEquals("complete", offlineClient.reply(emptyList(), "Question", settings.copy(provider = Provider.OPENAI)) {})
     }
 
     @Test fun rejectsIncompleteAndOversizedStreams() = runBlocking {

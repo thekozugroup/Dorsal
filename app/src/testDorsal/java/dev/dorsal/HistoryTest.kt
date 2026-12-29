@@ -1,6 +1,7 @@
 package dev.dorsal
 
 import android.app.Application
+import android.content.Context
 import androidx.core.database.sqlite.transaction
 import dev.dorsal.agent.Task
 import org.junit.After
@@ -102,6 +103,65 @@ class HistoryTest {
         assertEquals("Blue", db.list().single().device)
     }
 
+    @Test fun standaloneModelTurnsSurviveRestartAndCanAdoptOneDevice() {
+        val model = Exchange(1, "Hello", "Hi there", emptyList(), modelReply = true)
+        db.append("one", "Model chat", model)
+        restart()
+        assertEquals(listOf(model), db.load("one"))
+        assertEquals("Model chat", db.list().single().device)
+        assertEquals("", db.list().single().token)
+        assertThrows(IllegalStateException::class.java) {
+            db.append("one", "Model chat", model.copy(modelReply = false))
+        }
+
+        val owner = db.token(address)
+        db.append("one", "Blue", physical, owner)
+        restart()
+        assertEquals(listOf(model, physical), db.load("one"))
+        assertEquals(owner, db.list().single().token)
+        assertEquals("Blue", db.list().single().device)
+        for (other in listOf("", db.token("80:E1:26:12:34:57"))) {
+            assertThrows(IllegalStateException::class.java) {
+                db.append("one", "Other", model.copy(id = 3), other)
+            }
+        }
+        assertEquals(listOf(model, physical), db.load("one"))
+        assertEquals(owner, db.list().single().token)
+    }
+
+    @Test fun v1RowsMigrateWithoutModelProvenanceAndCannotBeAdopted() {
+        app.openOrCreateDatabase("dorsal-history.db", Context.MODE_PRIVATE, null).use { legacy ->
+            legacy.execSQL("CREATE TABLE identity (seed BLOB NOT NULL)")
+            legacy.execSQL("INSERT INTO identity VALUES (randomblob(32))")
+            legacy.execSQL("""CREATE TABLE chats (
+                id TEXT PRIMARY KEY NOT NULL, device TEXT NOT NULL, device_key TEXT NOT NULL,
+                token TEXT NOT NULL, stamp INTEGER NOT NULL, latest INTEGER NOT NULL
+            )""")
+            legacy.execSQL("""CREATE TABLE turns (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                chat TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+                turn INTEGER NOT NULL, prompt TEXT NOT NULL, reply TEXT NOT NULL,
+                tasks TEXT NOT NULL, physical INTEGER NOT NULL, search_text TEXT NOT NULL,
+                UNIQUE(chat, turn)
+            )""")
+            legacy.execSQL("CREATE INDEX turns_by_chat ON turns(chat, seq)")
+            legacy.execSQL("INSERT INTO chats VALUES ('one','Blue','blue','',?,1)", arrayOf(clock))
+            legacy.execSQL("INSERT INTO turns VALUES (1,'one',1,?,?,?,0,'battery')",
+                arrayOf(battery.prompt, battery.reply, Task.BATTERY.name))
+            legacy.version = 1
+        }
+        assertEquals(listOf(battery), db.load("one"))
+        assertEquals(2, db.readableDatabase.version)
+        assertEquals("one", db.search("battery").single().id)
+        val model = Exchange(3, "Hello", "Hi there", emptyList(), modelReply = true)
+        db.append("one", "Blue", model)
+        assertThrows(IllegalStateException::class.java) {
+            db.append("one", "Blue", physical, db.token(address))
+        }
+        assertEquals(listOf(battery, model), db.load("one"))
+        assertEquals("", db.list().single().token)
+    }
+
     @Test fun rawAddressesAndProviderKeysAreAbsentFromContentAndSearch() {
         val key = "sk-or-v1-fixture0123456789"
         val sample = battery.copy(prompt = "My Flipper $address", reply = "Bearer $key")
@@ -119,6 +179,43 @@ class HistoryTest {
         app.deleteDatabase("dorsal-history.db")
         db = History(app)
         assertNotEquals(token, db.token(address))
+    }
+
+    @Test fun runtimeCredentialProtectionMasksBeforeExcerptAndSearchWithoutWriting() {
+        val key = "custom-Crédential-987654321"
+        val other = "other-custom-credential"
+        val turn = battery.copy(prompt = "a".repeat(65) + " " + key + " notes",
+            reply = "received $other and $key")
+        db.append("one", "Blue", turn)
+        val keys = listOf(key, other)
+        val visible = db.search("", keys).single()
+        assertFalse(visible.title.contains("custom"))
+        assertEquals("received [key] and [key]", visible.preview)
+        assertEquals("received [key] and [key]", db.load("one", keys).single().reply)
+        assertTrue(db.search("CRÉDENTIAL-987", keys).isEmpty())
+        assertEquals(turn.id, db.search("notes", keys).single().matchedId)
+        assertEquals(turn.id, db.search("received", keys).single().matchedId)
+        assertEquals(listOf(turn), db.load("one"))
+    }
+
+    @Test fun savedCredentialScrubSurvivesRestartAndKeepsUnrelatedTextAndRecency() {
+        val key = "custom-Crédential-987654321"
+        val turn = battery.copy(prompt = "Readings before $key after", reply = "Received $key twice $key")
+        val control = physical.copy(reply = "Keep ${key.uppercase()}")
+        val owner = db.token(address)
+        db.append("one", "Blue", turn, owner)
+        db.append("two", "Red", control, owner)
+        db.scrubCredential(" ")
+        assertEquals(listOf(turn), db.load("one"))
+        db.scrubCredential(" $key ")
+        restart()
+        assertEquals(listOf(turn.copy(prompt = "Readings before [key] after", reply = "Received [key] twice [key]")),
+            db.load("one"))
+        assertEquals(listOf(control), db.load("two"))
+        assertEquals(listOf("two", "one"), db.list().map { it.id })
+        assertEquals("two", db.search("CRÉDENTIAL-987").single().id)
+        assertEquals("one", db.search("before [key] after").single().id)
+        assertEquals(owner, db.list().last().token)
     }
 
     @Test fun deletingOneConversationOrAllRemovesTheirTurnsAndSearchResults() {

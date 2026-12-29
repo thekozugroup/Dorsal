@@ -28,6 +28,14 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
+internal fun blueprintPlanner(answer: (JSONObject) -> ForgeDraft) = RemotePlanner(OkHttpClient.Builder().addInterceptor {
+    val body = okio.Buffer().also { buffer -> it.request().body!!.writeTo(buffer) }.readUtf8()
+    val arguments = JSONObject.quote(answer(JSONObject(body)).json().toString())
+    val reply = """{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"one","type":"function","function":{"name":"make_blueprint","arguments":$arguments}}]}}]}"""
+    Response.Builder().request(it.request()).protocol(Protocol.HTTP_1_1).code(200)
+        .message("OK").body(reply.toResponseBody()).build()
+}.build())
+
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ForgeStudioTest {
@@ -221,14 +229,6 @@ class ForgeStudioTest {
         assertEquals("Hello", studio.draft?.content)
     }
 
-    private fun blueprintPlanner(answer: (JSONObject) -> ForgeDraft) = RemotePlanner(OkHttpClient.Builder().addInterceptor {
-        val body = okio.Buffer().also { buffer -> it.request().body!!.writeTo(buffer) }.readUtf8()
-        val arguments = JSONObject.quote(answer(JSONObject(body)).json().toString())
-        val reply = """{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"one","type":"function","function":{"name":"make_blueprint","arguments":$arguments}}]}}]}"""
-        Response.Builder().request(it.request()).protocol(Protocol.HTTP_1_1).code(200)
-            .message("OK").body(reply.toResponseBody()).build()
-    }.build())
-
     @Test fun oversizedProviderNoteIsRejectedWithoutSubstitutingALocalDraft() = runBlocking {
         val oversized = note.copy(content = "a".repeat(300))
         val studio = studio(blueprintPlanner { oversized })
@@ -266,6 +266,10 @@ class ForgeStudioTest {
         assertFalse(body.toString().contains("rename to Home"))
         assertEquals(1, body.getJSONArray("tools").length())
         assertTrue(cleared)
+        assertEquals(note.copy(title = "Home"), studio.draft)
+        assertEquals(1, studio.history.size)
+        studio.acceptRevision(requireNotNull(studio.revisionPreview), cloud)
+        assertNull(studio.revisionPreview)
         assertEquals(revised, studio.draft)
         assertEquals("Renamed the blueprint. Updated the NFC note text.", studio.history.last().reply)
         assertEquals(note, studio.pinned?.draft)
@@ -332,11 +336,34 @@ class ForgeStudioTest {
         assertEquals("", studio.revise("set text to Welcome back", cloud))
         assertEquals(note.copy(title = "Home", content = "Welcome back"), studio.draft)
         assertEquals(listOf("rename to Home", "set text to Welcome back"), studio.history.map { it.request })
+        studio.reviseWithProvider(" Undo that! ", cloud, false)
+        assertEquals(note.copy(title = "Home"), studio.draft)
+        assertEquals("Undid the last revision on this phone.", studio.message)
+        assertEquals("undo that", studio.revise("undo that", cloud))
+        assertEquals(note.copy(title = "Home"), studio.draft)
         assertEquals(note, studio.saved?.draft)
         assertEquals(note, studio.pinned?.draft)
         assertEquals(note, ForgeArchive(app).read().single().draft)
         assertEquals("Unrelated request", studio.prompt)
         assertEquals(0, calls.get())
+    }
+
+    @Test fun stalePreviewsAndUndoCannotReplaceNewEdits() = runBlocking {
+        val studio = studio(blueprintPlanner { note.copy(title = "Entry", content = "Entry") })
+        studio.open(note)
+        for (reset in listOf<() -> Unit>({ studio.edit(note) }, { studio.open(note) }, studio::resetRevisions)) {
+            studio.revise("rename to Home", cloud)
+            studio.reviseWithProvider("Call it Entry", cloud, false)
+            studio.awaitIdle()
+            val preview = requireNotNull(studio.revisionPreview)
+            assertEquals(note.copy(title = "Home"), studio.draft)
+            reset()
+            val after = studio.draft
+            assertNull(studio.revisionPreview)
+            studio.acceptRevision(preview, cloud)
+            assertEquals("undo that", studio.revise("undo that", cloud))
+            assertEquals(after, studio.draft)
+        }
     }
 
     @Test fun historyIsBoundedAndBelongsOnlyToTheOpenEditor() = runBlocking {

@@ -78,7 +78,22 @@ internal class ForgeStudio(
     var history by mutableStateOf(emptyList<Turn>())
         private set
 
-    fun clearHistory() { history = emptyList() }
+    class RevisionPreview(val request: String, val candidate: ForgeDraft)
+    var revisionPreview by mutableStateOf<RevisionPreview?>(null)
+        private set
+    private var previous: ForgeDraft? = null
+
+    fun resetRevisions() {
+        if (draft != null) stopGenerating()
+        previous = null
+        revisionPreview = null
+        if (notice.revision) notice = Notice("")
+    }
+
+    fun clearHistory() {
+        resetRevisions()
+        history = emptyList()
+    }
 
     // Only accepted requests enter this editor's history, never the archive or a provider call.
     private fun rememberTurn(request: String, reply: String, settings: AgentSettings) {
@@ -89,7 +104,7 @@ internal class ForgeStudio(
 
     var progress by mutableStateOf("")
         private set
-    private data class Notice(val text: String, val connectionOnly: Boolean = false)
+    private data class Notice(val text: String, val connectionOnly: Boolean = false, val revision: Boolean = false)
     private var notice by mutableStateOf(Notice(""))
     val message get() = notice.text
     var error by mutableStateOf("")
@@ -132,6 +147,7 @@ internal class ForgeStudio(
     fun edit(value: ForgeDraft) {
         if (busy) return
         cancelReview()
+        resetRevisions()
         draft = value
         badUsbDraft = null
         notice = Notice("")
@@ -142,6 +158,7 @@ internal class ForgeStudio(
         if (busy) return
         cancelReview()
         editorId++
+        clearHistory()
         original = null
         draft = null
         badUsbDraft = BadUsbDraft()
@@ -206,6 +223,7 @@ internal class ForgeStudio(
             return
         }
         store(listOf(entry) + others) {
+            revisionPreview = null
             original = entry
             draft = canonical
             if (pinned?.id == id) pinned = entry
@@ -248,14 +266,25 @@ internal class ForgeStudio(
         catch (invalid: IllegalArgumentException) { error = invalid.message ?: "Check the script."; null }
     }
 
+    private val undo = Regex("""(?i)undo(?:\s+that)?[.!?]?""")
+
     // Return only the input that is safe and useful to keep for correction.
     fun revise(text: String, settings: AgentSettings): String {
         val current = draft ?: return text
         if (busy) return text
+        revisionPreview = null
         notice = Notice("")
         if (sensitive(text, settings)) {
             error = "Remove the API key from your request."
             return ""
+        }
+        if (undo.matches(text.trim())) {
+            val prior = previous
+            if (prior == null) {
+                error = "There’s no revision to undo in this editor."
+                return text
+            }
+            return applyRevision(current, prior, text, settings, undoing = true)
         }
         val candidate = localRevision(current, text)
         if (candidate == null) {
@@ -268,6 +297,11 @@ internal class ForgeStudio(
     fun reviseWithProvider(text: String, settings: AgentSettings, demo: Boolean, clearInput: () -> Unit = {}) {
         val current = draft ?: return
         if (busy || demo || settings.provider == Provider.OFFLINE || text.isBlank()) return
+        if (undo.matches(text.trim())) {
+            if (revise(text, settings).isEmpty()) clearInput()
+            return
+        }
+        revisionPreview = null
         notice = Notice("")
         if (sensitive(text, settings)) {
             error = "Remove the API key from your request."
@@ -286,24 +320,45 @@ internal class ForgeStudio(
             val candidate = try { planner.blueprint(text, settings, current) }
                 catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) {
+                    ensureActive()
                     error = "Couldn’t revise this blueprint. Try again or use Apply on this phone."
                     return@launch
                 }
             ensureActive()
-            if (applyRevision(current, candidate, text, settings).isEmpty()) clearInput()
+            if (validChange(current, candidate, settings)) {
+                revisionPreview = RevisionPreview(text, candidate)
+                clearInput()
+            }
         }
         generation = job
         job.invokeOnCompletion { generation = null; progress = "" }
         job.start()
     }
 
-    private fun applyRevision(current: ForgeDraft, candidate: ForgeDraft, text: String, settings: AgentSettings): String {
+    fun discardRevision(expected: RevisionPreview) {
+        if (revisionPreview === expected) revisionPreview = null
+    }
+
+    fun acceptRevision(expected: RevisionPreview, settings: AgentSettings) {
+        val current = draft ?: return
+        if (busy || revisionPreview !== expected) return
+        revisionPreview = null
+        applyRevision(current, expected.candidate, expected.request, settings)
+    }
+
+    private fun validChange(current: ForgeDraft, candidate: ForgeDraft, settings: AgentSettings): Boolean {
         if (candidate == current) {
             error = "The blueprint already matches."
-            return text
+            return false
         }
-        if (!valid(candidate, settings)) return text
+        return valid(candidate, settings)
+    }
+
+    private fun applyRevision(current: ForgeDraft, candidate: ForgeDraft, text: String, settings: AgentSettings,
+                              undoing: Boolean = false): String {
+        if (!validChange(current, candidate, settings)) return text
         cancelReview()
+        previous = current.takeIf { !undoing && valid(it, settings) }
         draft = candidate
         error = ""
         val reply = buildList {
@@ -312,7 +367,9 @@ internal class ForgeStudio(
             if (candidate.profile != current.profile) add("Switched to ${candidate.profile.label} with ${candidate.buttons.joinToString()}.")
             else if (candidate.buttons != current.buttons) add("Remote now has: ${candidate.buttons.joinToString()}.")
         }.joinToString(" ")
-        rememberTurn(text, reply, settings)
+        val result = if (undoing) "Undid the last revision on this phone." else reply
+        notice = Notice(result, revision = true)
+        rememberTurn(text, result, settings)
         return ""
     }
 
