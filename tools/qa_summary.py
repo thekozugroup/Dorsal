@@ -14,7 +14,7 @@ GROUPS = {
     "UX": "AccessibleControls AssistantDraftUi ForgeJourney ModelPicker PastChatsUi PrivateServerUi ProviderJourney Ui Updates UsbUi",
     "Capability": ("ActionApproval ApkInstall CardFiles Catalog ForgeDraft ForgeRevision ForgeStudio "
                    "GitHubUpdates Health History PocketForge Preferences Report TvRemotes "
-                   "agent.Endpoint agent.ForgeProvider agent.ModelDiscovery agent.PhoneAgent "
+                   "agent.ChatStreaming agent.Endpoint agent.ForgeProvider agent.ModelDiscovery agent.PhoneAgent "
                    "agent.RemotePlanner agent.PrivateEndpoint agent.conversation.ConversationClient "
                    "device.DeviceRpc payload.Payloads"),
     "Bluetooth": "ForgeTransfer GattHandshake LinkModel MomentumDiscovery Momentum RpcSession wire.Wire",

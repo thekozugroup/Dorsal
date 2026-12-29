@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import dev.dorsal.agent.Task
 import dev.dorsal.agent.localShortcut
+import dev.dorsal.agent.Provider
 
 @Composable
 internal fun ActionApprovalDialog(model: DorsalModel) {
@@ -47,15 +48,27 @@ internal fun ActionApprovalDialog(model: DorsalModel) {
 }
 
 @Composable
-internal fun ColumnScope.Conversation(model: DorsalModel, draft: String, edit: (String) -> Unit,
+internal fun ColumnScope.Conversation(model: DorsalModel, deviceDraft: String, editDevice: (String) -> Unit,
                                        tools: () -> Unit, leave: () -> Unit, display: () -> Unit,
-                                       forge: (String) -> Unit) {
+                                       forge: (String) -> Unit, textOnly: Boolean = false,
+                                       textMode: Boolean = false, toggleMode: () -> Unit = {}) {
     val history = rememberLazyListState()
     val focus = LocalFocusManager.current
+    val textAvailable = !model.demo && model.settings.provider != Provider.OFFLINE
+    val conversational = if (model.pending != null && !textOnly) model.textPending
+        else textOnly || (textMode && textAvailable)
+    val draft = if (conversational) model.textDraft else deviceDraft
+    fun edit(value: String) { if (conversational) model.textDraft = value else editDevice(value) }
+    val pending = model.pending.takeIf { model.textPending == conversational }
+    val canSend = if (conversational) model.canConverse else model.canSubmit
+    val messages = if (conversational) model.textMessages else model.messages
     fun submit() {
         val text = draft
-        if (text.isBlank() || !model.canSubmit) return
-        if (asksForForge(draft)) {
+        if (text.isBlank() || !canSend) return
+        if (conversational) {
+            edit("")
+            model.converse(text)
+        } else if (asksForForge(text)) {
             if (model.forge.busy) return
             edit("")
             forge(text)
@@ -67,7 +80,7 @@ internal fun ColumnScope.Conversation(model: DorsalModel, draft: String, edit: (
     }
     // Keep the reader's place across tabs and rotation. Remember only a numeric
     // turn marker, never a question, reply or unsent message in saved state.
-    val newest = if (model.pending != null) Long.MIN_VALUE else model.messages.lastOrNull()?.id
+    val newest = if (pending != null) Long.MIN_VALUE else messages.lastOrNull()?.id
     var lastShown by rememberSaveable { mutableStateOf(newest) }
     LaunchedEffect(newest) {
         if (lastShown == newest) return@LaunchedEffect
@@ -76,11 +89,11 @@ internal fun ColumnScope.Conversation(model: DorsalModel, draft: String, edit: (
         if (history.firstVisibleItemIndex in 1..4) history.animateScrollToItem(0)
         else history.scrollToItem(0)
     }
-    val hasChat = model.messages.isNotEmpty() || model.pending != null
+    val hasChat = messages.isNotEmpty() || pending != null
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val short = windowHeight < 440.dp
     val dense = short || windowHeight / LocalDensity.current.fontScale < 500.dp
-    if (!typing && !dense && (model.screen != null || model.displayBusy || (hasChat && model.supportsDisplay))) {
+    if (!conversational && !typing && !dense && (model.screen != null || model.displayBusy || (hasChat && model.supportsDisplay))) {
         Group(Modifier.padding(bottom = 8.dp)) {
             Option(Glyph.Flipper, when {
                 model.screen != null -> "Flipper controls"
@@ -94,21 +107,31 @@ internal fun ColumnScope.Conversation(model: DorsalModel, draft: String, edit: (
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = history, reverseLayout = true,
             verticalArrangement = Arrangement.spacedBy(20.dp),
             contentPadding = PaddingValues(vertical = if (dense) 4.dp else 16.dp)) {
-            model.pending?.let { prompt ->
+            pending?.let { prompt ->
                 item("waiting") {
                     Question(prompt)
                     Spacer(Modifier.height(12.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = accent)
                         Spacer(Modifier.width(8.dp))
-                        Text("Checking…", color = detail)
+                        Text(model.activity.ifBlank { "Checking…" },
+                            Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = detail)
+                    }
+                    if (model.partialReply.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(model.partialReply)
                     }
                 }
             }
-            items(model.messages.asReversed(), key = { it.id }) { item ->
-                ChatTurn(model, item, modifier = Modifier.animateItem(fadeInSpec = tween(140),
+            items(messages.asReversed(), key = { it.id }) { item ->
+                ChatTurn(model, item, textOnly = conversational, modifier = Modifier.animateItem(fadeInSpec = tween(140),
                     placementSpec = tween(180), fadeOutSpec = null))
             }
+        }
+    } else if (conversational) {
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Text("Ask a question, then follow up. This conversation stays open for this session.",
+                color = detail, textAlign = TextAlign.Center)
         }
     } else {
         LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(top = 20.dp, bottom = 20.dp),
@@ -150,15 +173,29 @@ internal fun ColumnScope.Conversation(model: DorsalModel, draft: String, edit: (
             }
         }
     }
-    val canStop = model.pending != null && !model.displayBusy
+    val canStop = pending != null && !model.displayBusy
     var focused by remember { mutableStateOf(false) }
     val notice = model.assistantNotice
+    if (textAvailable) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FrostButton(if (textOnly) leave else toggleMode, enabled = model.pending == null) {
+                Text(if (textOnly) "Back to connection" else if (conversational) "Use Flipper tools" else "Start model conversation")
+            }
+            if (conversational && messages.isNotEmpty()) {
+                FrostButton(model::newModelChat, enabled = canSend) { Text("New model chat") }
+            }
+        }
+        if (conversational) Text("Recent conversation turns go to ${model.settings.provider.title}. No device access.",
+            fontSize = 13.sp, color = detail)
+    }
     if (notice != null) Text(notice, Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
         fontSize = 13.sp, lineHeight = 17.sp, color = accent)
     Row(Modifier.fillMaxWidth().padding(top = if (dense) 4.dp else 8.dp, bottom = if (dense) 4.dp else 12.dp),
         verticalAlignment = Alignment.Bottom) {
-        Round(Glyph.Plus, "Choose a tool", tools, enabled = model.canSubmit)
-        Spacer(Modifier.width(8.dp))
+        if (!conversational) {
+            Round(Glyph.Plus, "Choose a tool", tools, enabled = model.canSubmit)
+            Spacer(Modifier.width(8.dp))
+        }
         Row(Modifier.weight(1f).clip(RoundedCornerShape(28.dp))
             .background(if (focused) activeFill else glass)
             .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
@@ -170,6 +207,7 @@ internal fun ColumnScope.Conversation(model: DorsalModel, draft: String, edit: (
                         contentDescription = "Question for Dorsal"
                         if (notice != null) stateDescription = notice
                     },
+                enabled = !conversational || model.pending == null,
                 textStyle = LocalTextStyle.current.copy(color = ink),
                 maxLines = if (notice != null && short && typing) 1 else 3, cursorBrush = SolidColor(accent),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
@@ -182,7 +220,8 @@ internal fun ColumnScope.Conversation(model: DorsalModel, draft: String, edit: (
                 })
             if (canStop) Round(Glyph.Stop, "Stop question", model::cancelQuestion, filled = true)
             else Round(Glyph.Arrow, "Send", ::submit, filled = true,
-                enabled = draft.isNotBlank() && model.canSubmit && !(model.forge.busy && asksForForge(draft)))
+                enabled = draft.isNotBlank() && canSend &&
+                    (conversational || !(model.forge.busy && asksForForge(draft))))
         }
     }
 }
@@ -196,7 +235,8 @@ private fun Question(text: String) {
 }
 
 @Composable
-internal fun ChatTurn(model: DorsalModel, item: Exchange, modifier: Modifier = Modifier, archived: Boolean = false) {
+internal fun ChatTurn(model: DorsalModel, item: Exchange, modifier: Modifier = Modifier, archived: Boolean = false,
+                      textOnly: Boolean = false) {
     Column(modifier.fillMaxWidth()) {
         if (item.fromDevice) Text("From Flipper", Modifier.align(Alignment.End).padding(bottom = 4.dp),
             color = detail, fontSize = 13.sp)
@@ -208,14 +248,19 @@ internal fun ChatTurn(model: DorsalModel, item: Exchange, modifier: Modifier = M
             Text(item.reply, Modifier.weight(1f, fill = false).background(glass, RoundedCornerShape(22.dp,22.dp,22.dp,6.dp))
                 .padding(horizontal = 16.dp, vertical = if (windowHeight < 440.dp) 8.dp else 12.dp)
                 .semantics {
-                    if (!archived && item.id == model.messages.lastOrNull()?.id) liveRegion = LiveRegionMode.Polite
+                    val turns = if (textOnly) model.textMessages else model.messages
+                    if (!archived && item.id == turns.lastOrNull()?.id) liveRegion = LiveRegionMode.Polite
                 })
         }
-        if (archived || item.tasks.any { !it.isCheck } || localShortcut(item.prompt) != null ||
+        if (!textOnly && !archived && !item.fromDevice && item.tasks.isNotEmpty()) {
+            Text("Tools used: ${item.tasks.joinToString { it.title }}",
+                Modifier.padding(start = 40.dp, top = 6.dp), color = detail, fontSize = 13.sp)
+        }
+        if (textOnly || archived || item.tasks.any { !it.isCheck } || localShortcut(item.prompt) != null ||
             catalogCommand(item.prompt) != null || asksForForge(item.prompt)) return@Column
         FlowRow(Modifier.padding(start = 40.dp, top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            val pinned = item.tasks.isNotEmpty() && model.pin == item.tasks
+        val pinned = item.tasks.isNotEmpty() && model.pin == item.tasks
             if (item.tasks.isNotEmpty() && model.screen == null) {
                 FrostButton({ model.changePin(if (pinned) emptyList() else item.tasks) }, enabled = !model.displayBusy) {
                     Mark(if (pinned) Glyph.Check else Glyph.Pin, accent, 16.dp)

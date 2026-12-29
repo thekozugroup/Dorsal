@@ -56,6 +56,10 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
     private val preferences = Preferences(app)
     private val planner = RemotePlanner(network = privateNetwork)
     private val agent = PhoneAgent(planner)
+    internal var streaming = ChatStreaming(network = privateNetwork)
+    private var textTurns = emptyList<Pair<String, String>>()
+    var textMessages by mutableStateOf(emptyList<Exchange>())
+        private set
     val forge = ForgeStudio(app, viewModelScope, planner) { settingsDraft }
     private var rpc: RpcSession? = null
     private var transport: SerialPort? = null
@@ -80,8 +84,14 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
             if (value != formDraft) {
                 forge.cancelReview()
                 cancelAction()
+                if (textPending) cancelQuestion()
             }
             formDraft = value
+            val key = value?.key?.trim().orEmpty()
+            if (key.isNotEmpty()) {
+                if (textDraft.contains(key)) textDraft = ""
+                if (textMessages.any { it.prompt.contains(key) || it.reply.contains(key) }) resetTextChat()
+            }
         }
     var saving by mutableStateOf(true)
         private set
@@ -102,6 +112,14 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
         }
     var pending by mutableStateOf<String?>(null)
         private set
+    var activity by mutableStateOf("")
+        private set
+    var partialReply by mutableStateOf("")
+        private set
+    var textPending by mutableStateOf(false)
+        private set
+    var textDraft by mutableStateOf("")
+    private var repeatableRead: Long? = null
     var actionProposal by mutableStateOf<ActionProposal?>(null)
         private set
     private var actionEpoch = 0L
@@ -123,6 +141,8 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
     val live get() = online || demo
     val supportsDisplay get() = demo || supportsButtons(protocol)
     val canSubmit get() = live && pending == null && !displayBusy && !saving && !book.deleting && !forge.sending
+    val canConverse get() = !demo && settings.provider != Provider.OFFLINE && pending == null &&
+        !saving && !displayBusy && !forge.sending && !book.deleting
 
     fun containsKeyIn(value: String) = settings.containsKeyIn(value) || settingsDraft?.containsKeyIn(value) == true
 
@@ -153,6 +173,8 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
                 if (sensitive(draft)) draft = ""
                 drafts.values.removeAll(::sensitive)
                 if (sensitive(forge.prompt)) forge.prompt = ""
+                if (settings.key != config.key) forge.clearHistory()
+                if (settings != config) resetTextChat()
                 settings = config
                 settingsError = ""
                 if (settingsDraft == form) {
@@ -200,7 +222,7 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
 
     private fun bindRpc(versionLabel: String) {
         protocol = versionLabel
-        if (lastAddress != current?.address) clear()
+        if (lastAddress != current?.address) clearDeviceChat()
         book.bind(current?.address)
         lastAddress = current?.address
         displayMessage = ""
@@ -226,16 +248,20 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
     override fun onLost() {
         forge.disconnected()
         cancelAction()
+        repeatableRead = null
         book.bind(null)
-        pending?.let { text ->
-            if (!demo) record(text, "Connection interrupted. Check the result before trying again.",
-                emptyList(), displayBusy)
+        if (!textPending) {
+            activity = ""
+            pending?.let { text ->
+                if (!demo) record(text, "Connection interrupted. Check the result before trying again.",
+                    emptyList(), displayBusy)
+            }
+            request?.cancel()
+            request = null
+            pending = null
+            pendingAction = false
         }
         health = null
-        request?.cancel()
-        request = null
-        pending = null
-        pendingAction = false
         display?.cancel()
         display = null
         keys?.events?.close()
@@ -265,8 +291,15 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
     }
 
     fun clear() {
+        if (textPending) cancelQuestion()
+        resetTextChat()
+        clearDeviceChat()
+    }
+
+    private fun clearDeviceChat() {
         forge.cancelReview()
         cancelAction()
+        repeatableRead = null
         thread = ChatBook.newId()
         messages = emptyList()
         draft = ""
@@ -413,6 +446,7 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
         val text = expected.prompt
         pending = text
         pendingAction = true
+        activity = "Running ${expected.task.title}…"
         request = viewModelScope.launch(start = CoroutineStart.LAZY) {
             val used = mutableListOf<Task>()
             try {
@@ -451,13 +485,17 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
             return
         }
         pending = text
+        activity = "Selecting checks…"
         pendingAction = false
         val epoch = actionEpoch
+        val repeat = direct.isEmpty() && normalizedCommand(text) == "check again"
+        val previous = if (repeat) messages.lastOrNull()?.takeIf { it.id == repeatableRead }?.tasks.orEmpty()
+            else emptyList()
         request = viewModelScope.launch(start = CoroutineStart.LAZY) {
             val used = mutableListOf<Task>()
             try {
-                val launch = if (direct.isEmpty()) catalogCommand(text) else null
-                val proposal = if (direct.isEmpty() && launch == null)
+                val launch = if (!repeat && direct.isEmpty()) catalogCommand(text) else null
+                val proposal = if (!repeat && direct.isEmpty() && launch == null)
                     agent.proposeAction(text, if (demo) AgentSettings() else settings) else null
                 val answer = if (proposal != null) {
                     if (epoch != actionEpoch) {
@@ -467,23 +505,29 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
                     actionProposal = ActionProposal(proposal, text, settings, settingsDraft, rpc, demo)
                     return@launch
                 } else if (launch != null) {
+                    activity = "Opening ${launch.title}…"
                     when {
                         demo -> "Demo only. Dorsal would open ${launch.title} on your Flipper."
                         screen != null -> "Stop Flipper controls before opening an app."
                         else -> launchCatalogApp(rpc ?: throw LinkError("Disconnected"), launch)
                     }
+                } else if (repeat && previous.isEmpty()) {
+                    "There’s no recent read-only check to repeat. Try a quick check first."
                 } else {
                     val check = newChecks()
                     suspend fun perform(task: Task): String {
+                        activity = "${if (task.isCheck) "Reading" else "Running"} ${task.title}…"
                         val result = check(task)
                         used.add(result.task)
                         return result.text
                     }
-                    if (direct.isEmpty()) agent.ask(text, if (demo) AgentSettings() else settings, ::perform)
+                    if (repeat) agent.runSelected(previous, ::perform)
+                    else if (direct.isEmpty()) agent.ask(text, if (demo) AgentSettings() else settings, ::perform)
                     else agent.runSelected(direct, ::perform)
                 }
                 ensureActive()
                 record(text, answer, used.toList(), false)
+                repeatableRead = messages.last().id.takeIf { used.isNotEmpty() && used.all(Task::isCheck) }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
@@ -500,17 +544,92 @@ internal class DorsalModel(private val app: Application) : LinkModel(app) {
         request?.start()
     }
 
+    /** Text-only conversation sends only prior turns from this mode, never Flipper readings or tool results. */
+    private fun resetTextChat() {
+        textTurns = emptyList()
+        textMessages = emptyList()
+        textDraft = ""
+    }
+
+    fun newModelChat() {
+        if (canConverse) resetTextChat()
+    }
+
+    private fun recordText(prompt: String, reply: String) {
+        textMessages = textMessages.takeLast(19) + Exchange(++sequence, prompt, reply, emptyList())
+    }
+
+    fun converse(question: String) {
+        val text = question.trim()
+        if (!canConverse || text.isBlank() || text.length > 1000) return
+        forge.cancelReview()
+        cancelAction()
+        if (containsKeyIn(text)) {
+            recordText("Question removed", "Your API key belongs in Settings. Ask again without the key.")
+            return
+        }
+        val config = settings
+        val turns = textTurns.filterNot { containsKeyIn(it.second) }
+            .takeIf { it.size == textTurns.size }.orEmpty()
+        pending = text
+        textPending = true
+        pendingAction = false
+        activity = "Waiting for ${config.provider.title}…"
+        partialReply = ""
+        request = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val running = coroutineContext.job
+            try {
+                val answer = streaming.reply(turns, text, config, extraProtectedSecret = settingsDraft?.key.orEmpty()) { accumulated ->
+                    withContext(Dispatchers.Main.immediate) {
+                        if (request === running && !containsKeyIn(accumulated)) {
+                            activity = "Writing reply…"
+                            partialReply = accumulated
+                        }
+                    }
+                }
+                ensureActive()
+                if (request !== running) return@launch
+                if (containsKeyIn(answer)) {
+                    recordText(text, "The provider returned a credential. Reply withheld.")
+                } else {
+                    textTurns = (turns + listOf("user" to text, "assistant" to answer)).takeLast(8)
+                    recordText(text, answer)
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                ensureActive()
+                if (request === running) {
+                    recordText(text, (failure as? PlanningFailure)?.hint ?: "Couldn’t finish the reply.")
+                }
+            } finally {
+                if (request === coroutineContext.job) {
+                    partialReply = ""
+                    activity = ""
+                    textPending = false
+                    pending = null
+                    request = null
+                }
+            }
+        }
+        request?.start()
+    }
+
     fun cancelQuestion() {
         val prompt = pending ?: return
         if (displayBusy) return
         pending = null
+        partialReply = ""
+        activity = ""
         val job = request
         request = null
         val action = pendingAction || localShortcut(prompt) != null || catalogCommand(prompt) != null
         pendingAction = false
         cancelAction()
-        record(prompt, if (action) "Stopped waiting. Check the result before trying again." else "Stopped",
+        if (textPending) recordText(prompt, "Stopped")
+        else record(prompt, if (action) "Stopped waiting. Check the result before trying again." else "Stopped",
             emptyList(), false)
+        textPending = false
         job?.cancel()
     }
 

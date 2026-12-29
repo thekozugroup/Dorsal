@@ -9,6 +9,9 @@ import dev.dorsal.agent.Task
 import kotlinx.coroutines.cancel
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.RecordedRequest
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -21,6 +24,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.crypto.KeyGenerator
 
@@ -108,6 +112,88 @@ class ActionApprovalTest {
         assertNull(model.actionProposal)
         assertTrue(model.messages.single().reply.contains("Demo only"))
         assertEquals(listOf(Task.SYNC_CLOCK), model.messages.single().tasks)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun modelConversationRemembersOnlyItsOwnTurnsAndNeverUsesTheDevice() {
+        saveSettings(AgentSettings(Provider.CUSTOM, "fixture-model", endpoint = "http://127.0.0.1:${server.port}/v1"))
+        connect()
+        model.ask("Battery", listOf(Task.BATTERY))
+        await { model.messages.isNotEmpty() && model.pending == null }
+        val before = link.commands.size
+        fun send(question: String): List<String> {
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"Hello back\"}}]}\n\ndata: [DONE]\n\n"))
+            model.converse(question)
+            await { model.pending == null }
+            val request = requireNotNull(server.takeRequest(2, TimeUnit.SECONDS))
+            val messages = JSONObject(request.body.readUtf8()).getJSONArray("messages")
+            return (0 until messages.length()).map { messages.getJSONObject(it).getString("content") }
+        }
+        assertEquals(listOf("Hello"), send("Hello"))
+        assertEquals(listOf("Hello", "Hello back", "Continue"), send("Continue"))
+        assertEquals("Hello back", model.textMessages.last().reply)
+        assertEquals(1, model.messages.size)
+        model.newModelChat()
+        assertEquals(listOf("Fresh start"), send("Fresh start"))
+        assertEquals(1, model.messages.size)
+        assertEquals(before, link.commands.size)
+    }
+
+    @Test fun editingProviderFormStopsAndRecordsTheTextTurn() {
+        val config = AgentSettings(Provider.CUSTOM, "fixture-model", endpoint = "http://127.0.0.1:${server.port}/v1")
+        saveSettings(config)
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream")
+            .setBody("data: [DONE]\n\n").setBodyDelay(500, TimeUnit.MILLISECONDS))
+        model.converse("Hello")
+        main.idle()
+        assertNotNull(server.takeRequest(2, TimeUnit.SECONDS))
+        model.settingsDraft = config.copy(model = "different-model")
+        assertNull(model.pending)
+        assertFalse(model.textPending)
+        assertEquals("Stopped", model.textMessages.single().reply)
+        assertTrue(model.messages.isEmpty())
+    }
+
+    @Test fun pairingDuringTextConversationDoesNotDiscardTheReply() {
+        saveSettings(AgentSettings(Provider.CUSTOM, "fixture-model", endpoint = "http://127.0.0.1:${server.port}/v1"))
+        val connected = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (!connected.await(5, TimeUnit.SECONDS)) return MockResponse().setResponseCode(500)
+                return MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"Still here\"}}]}\n\ndata: [DONE]\n\n")
+            }
+        }
+        try {
+            model.converse("Hello")
+            main.idle()
+            assertNotNull(server.takeRequest(2, TimeUnit.SECONDS))
+            model.openCable = { link }
+            model.connectUsb()
+            await { model.online }
+            assertTrue(model.textPending)
+        } finally {
+            connected.countDown()
+        }
+        await { model.pending == null }
+        assertEquals("Still here", model.textMessages.single().reply)
+        assertTrue(model.messages.isEmpty())
+    }
+
+    @Test fun checkAgainRepeatsOnlyTheLatestReadWithoutAProvider() {
+        saveSettings(AgentSettings(Provider.CUSTOM, "fixture-model", endpoint = "http://127.0.0.1:${server.port}/v1"))
+        connect()
+        model.ask("Check again")
+        await { model.pending == null }
+        assertTrue(model.messages.last().reply.contains("no recent read-only check"))
+        model.ask("Battery", listOf(Task.BATTERY))
+        await { model.pending == null }
+        val before = link.commands.size
+        model.ask("Check again?")
+        await { model.pending == null }
+        assertEquals(listOf(Task.BATTERY), model.messages.last().tasks)
+        assertTrue(link.commands.size > before)
         assertEquals(0, server.requestCount)
     }
 

@@ -74,6 +74,19 @@ internal class ForgeStudio(
         private set
     var editorId by mutableStateOf(0)
         private set
+    data class Turn(val request: String, val reply: String)
+    var history by mutableStateOf(emptyList<Turn>())
+        private set
+
+    fun clearHistory() { history = emptyList() }
+
+    // Only accepted requests enter this editor's history, never the archive or a provider call.
+    private fun rememberTurn(request: String, reply: String, settings: AgentSettings) {
+        if (!sensitive(request, settings)) {
+            history = (history + Turn(request.trim().take(1000), reply)).takeLast(6)
+        }
+    }
+
     var progress by mutableStateOf("")
         private set
     private data class Notice(val text: String, val connectionOnly: Boolean = false)
@@ -108,6 +121,7 @@ internal class ForgeStudio(
         if (busy) return
         cancelReview()
         editorId++
+        clearHistory()
         original = saved
         draft = next
         badUsbDraft = null
@@ -147,6 +161,7 @@ internal class ForgeStudio(
         if (busy) return
         cancelReview()
         editorId++
+        clearHistory()
         original = null
         draft = null
         badUsbDraft = null
@@ -243,12 +258,61 @@ internal class ForgeStudio(
             return ""
         }
         val candidate = localRevision(current, text)
-        if (candidate == null || candidate == current) {
-            error = if (candidate == null) "Try one change, such as “rename to Home”." else "The blueprint already matches."
+        if (candidate == null) {
+            error = "Try one change, such as “rename to Home”."
+            return text
+        }
+        return applyRevision(current, candidate, text, settings)
+    }
+
+    fun reviseWithProvider(text: String, settings: AgentSettings, demo: Boolean, clearInput: () -> Unit = {}) {
+        val current = draft ?: return
+        if (busy || demo || settings.provider == Provider.OFFLINE || text.isBlank()) return
+        notice = Notice("")
+        if (sensitive(text, settings)) {
+            error = "Remove the API key from your request."
+            clearInput()
+            return
+        }
+        if (text.length > 1000) {
+            error = "Keep your request to 1,000 characters or fewer."
+            return
+        }
+        if (!valid(current, settings)) return
+        cancelReview()
+        error = ""
+        progress = "Revising with ${settings.provider.title}…"
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val candidate = try { planner.blueprint(text, settings, current) }
+                catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) {
+                    error = "Couldn’t revise this blueprint. Try again or use Apply on this phone."
+                    return@launch
+                }
+            ensureActive()
+            if (applyRevision(current, candidate, text, settings).isEmpty()) clearInput()
+        }
+        generation = job
+        job.invokeOnCompletion { generation = null; progress = "" }
+        job.start()
+    }
+
+    private fun applyRevision(current: ForgeDraft, candidate: ForgeDraft, text: String, settings: AgentSettings): String {
+        if (candidate == current) {
+            error = "The blueprint already matches."
             return text
         }
         if (!valid(candidate, settings)) return text
-        edit(candidate)
+        cancelReview()
+        draft = candidate
+        error = ""
+        val reply = buildList {
+            if (candidate.title != current.title) add("Renamed the blueprint.")
+            if (candidate.content != current.content) add("Updated the ${candidate.type.label} text.")
+            if (candidate.profile != current.profile) add("Switched to ${candidate.profile.label} with ${candidate.buttons.joinToString()}.")
+            else if (candidate.buttons != current.buttons) add("Remote now has: ${candidate.buttons.joinToString()}.")
+        }.joinToString(" ")
+        rememberTurn(text, reply, settings)
         return ""
     }
 
@@ -299,6 +363,8 @@ internal class ForgeStudio(
                     if (valid || planned == null) draft = result
                     if (valid) {
                         prompt = ""
+                        val source = if (planned == null) "on this phone" else "with ${settings.provider.title}"
+                        rememberTurn(text, "Drafted your ${result.type.label} $source.", settings)
                         if (fallback.isNotBlank()) notice = Notice("$fallback Prepared on this phone.")
                     }
                 }

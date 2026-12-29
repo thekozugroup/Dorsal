@@ -18,6 +18,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import dev.dorsal.agent.Task
+import dev.dorsal.agent.Provider
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.draw.clip
@@ -36,6 +37,7 @@ internal fun DorsalApp(model: DorsalModel) {
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
     var checkAfterPairing by rememberSaveable { mutableStateOf(false) }
     var checkRequested by rememberSaveable { mutableStateOf(false) }
+    var modelChat by rememberSaveable { mutableStateOf(false) }
     val state = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val scan = rememberScan(model)
     fun navigate(next: Page) {
@@ -136,11 +138,21 @@ internal fun DorsalApp(model: DorsalModel) {
                     when {
                         model.live -> state.SaveableStateProvider(shown.name) {
                             Conversation(model, model.draft, { model.draft = it },
-                                { page = Page.TOOLS }, ::leave, ::display, ::forgeChat)
+                                { page = Page.TOOLS }, ::leave, ::display, ::forgeChat,
+                                textMode = modelChat, toggleMode = { modelChat = !modelChat })
+                        }
+                        (modelChat || model.textPending) && model.settings.provider != Provider.OFFLINE -> {
+                            Conversation(model, model.draft, { model.draft = it }, {}, { modelChat = false },
+                                {}, {}, textOnly = true)
                         }
                         model.connecting || model.status is ConnectionState.Error ->
                             DevicePage(model, ::find, ::usb, ::leave, ::display)
-                        else -> Pairing(::find) { model.sample(true) }
+                        else -> {
+                            if (model.canConverse) FrostButton({ modelChat = true }) {
+                                Text("Start model conversation")
+                            }
+                            Pairing(::find) { model.sample(true) }
+                        }
                     }
                 } else {
                     val title = when (shown) {

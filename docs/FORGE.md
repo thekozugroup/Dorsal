@@ -26,7 +26,9 @@ Templates run directly on your phone. To check a server, [type a Forge request](
 
 ## Revise on the phone
 
-Use **Revise on this phone** for one local edit without a provider request. Examples include “Rename it to Den_2”, “switch to LG”, “remove power”, “add volume up and mute”, “set text to Hello”, and “replace text with https://example.org/visit”. BadUSB scripts are not revised by this field and are never saved to the phone blueprint archive.
+Use **Revise on this phone** to make successive local edits without provider requests. Examples include “Rename it to Den_2”, “switch to LG”, “remove power”, “add volume up and mute”, “set text to Hello”, and “replace text with https://example.org/visit”. Recent accepted exchanges stay in memory until you close the blueprint. BadUSB scripts are not revised by this field and are never saved to the phone blueprint archive.
+
+With a provider configured, **Ask [provider]** handles requests that refer to the current QR code, NFC note, or TV remote, including several edits at once. It sends the current blueprint fields and your new request, not the exchange history or Flipper data. If the proposed edit passes local validation, it updates the editor preview only. Saving or uploading still takes a separate action, and uploading still requires review.
 
 ## BadUSB scripts
 
@@ -52,4 +54,4 @@ After the final acknowledgement Dorsal compares the saved length and the firmwar
 
 The archive keeps up to 40 blueprints in app-private preferences excluded from Android backup. It has no additional encryption. Keep credentials and private information out of cards and filenames. Uninstalling clears local data.
 
-Templates and the default **On device** parser work offline. With a cloud provider, submitting a Forge prompt sends its text and a single function definition, `make_blueprint`. The response proposes editable fields. Dorsal constructs and checks the file locally. The provider receives no saved collection, device data or earlier conversation automatically. If the provider fails, the phone tries the local parser. The demo always uses the phone parser.
+Templates and the default **On device** parser work offline. With a cloud provider, submitting a new Forge prompt sends its text and a single function definition, `make_blueprint`. The response proposes editable fields. Dorsal constructs and checks the file locally. The provider receives no saved collection, device data or earlier conversation automatically. If initial drafting cannot reach the provider, the phone can try the local parser. The demo always uses the phone parser. Closing the editor clears its exchange list; requests originating in device Chat remain subject to Chat history settings.

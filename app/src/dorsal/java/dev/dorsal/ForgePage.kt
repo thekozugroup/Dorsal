@@ -111,7 +111,6 @@ internal fun ForgePage(model: DorsalModel, pair: () -> Unit, usb: () -> Unit, di
             Feedback(result.exceptionOrNull()?.message ?: "Check the fields.", true)
         }
         if (file != null) Inspector(file)
-        ForgeStatus(forge)
         if (locked) Text("Stop Flipper controls to change the pinned file.", color = detail)
         val valid = file != null && !model.saving && !forge.busy
         if (forge.dirty) Primary("Save blueprint", Glyph.Bookmark, valid && forge.ready && !locked) {
@@ -143,9 +142,12 @@ internal fun ForgePage(model: DorsalModel, pair: () -> Unit, usb: () -> Unit, di
             else Primary(action, if (model.isUsb && !running) Glyph.Usb else Glyph.Flipper, allowed, send)
         }
         var revision by remember(forge.editorId) { mutableStateOf("") }
+        val provider = model.settings.provider.takeUnless { model.demo || it == Provider.OFFLINE }
         val editable = active && !forge.busy && !model.saving
+        Text(if (value.type == ForgeType.REMOTE) "Try “Keep only Power and Mute” or “Switch to LG”."
+            else "Try “Set text to Hello” or “Rename to Home”.", color = detail)
         TextField(revision, { revision = it }, Modifier.fillMaxWidth(),
-            label = { Text("Revise on this phone") },
+            label = { Text(if (provider == null) "Revise on this phone" else "Request a change") },
             placeholder = { Text("Rename to Home") },
             enabled = editable, shape = RoundedCornerShape(20.dp), colors = fieldColors())
         Secondary({
@@ -154,6 +156,17 @@ internal fun ForgePage(model: DorsalModel, pair: () -> Unit, usb: () -> Unit, di
         }, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = editable && revision.isNotBlank()) {
             Text("Apply")
         }
+        if (provider != null) {
+            Text("Apply works on this phone. Ask ${provider.title} sends only this blueprint and your new request.",
+                color = detail, fontSize = 13.sp)
+            Secondary({
+                focus.clearFocus()
+                forge.reviseWithProvider(revision, model.settings, model.demo) { revision = "" }
+            }, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = editable && file != null && revision.isNotBlank()) {
+                Text("Ask ${provider.title}")
+            }
+        }
+        ForgeStatus(forge)
         if (forge.saved != null && !forge.busy) {
             Group {
                 if (!forge.dirty && !running) Option(Glyph.Pin, if (activePin) "Unpin from Flipper" else "Pin to Flipper",
@@ -163,6 +176,15 @@ internal fun ForgePage(model: DorsalModel, pair: () -> Unit, usb: () -> Unit, di
             }
             if (activePin && !running && model.live && model.supportsDisplay && !forge.dirty) {
                 FrostButton(display, enabled = model.canSubmit) { Text("Open Flipper controls") }
+            }
+        }
+        if (forge.history.isNotEmpty()) {
+            Text("Recent exchanges · Closing clears this list. Requests from Chat remain in Chat.", color = detail, fontSize = 13.sp)
+            forge.history.asReversed().forEach { turn ->
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("You: ${turn.request}", color = detail)
+                    Text("Forge: ${turn.reply}", fontWeight = FontWeight.Medium)
+                }
             }
         }
     }

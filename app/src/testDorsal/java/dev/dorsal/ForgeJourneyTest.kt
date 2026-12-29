@@ -153,8 +153,15 @@ class ForgeJourneyTest {
         action("Apply").assertIsNotEnabled()
         assertEquals("Hello", studio.draft?.content)
         field("Revise on this phone").performTextReplacement("rename to Home")
+        action("Apply").performClick()
+        ui.onNodeWithText("You: set text to Hello").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Forge: Updated the NFC note text.").assertExists()
+        ui.onNodeWithText("You: rename to Home").assertExists()
+        ui.onNodeWithText("Forge: Renamed the blueprint.").assertExists()
+        field("Revise on this phone").performTextReplacement("rename to Office")
         ui.runOnIdle { studio.duplicate() }
         action("Apply").assertIsNotEnabled()
+        ui.onNodeWithText("You: rename to Home").assertDoesNotExist()
         assertTrue(studio.items.isEmpty())
     }
 

@@ -202,6 +202,8 @@ class ForgeStudioTest {
         assertEquals("https://example.org/visit", studio.draft?.content)
         assertTrue(studio.message.contains("on this phone"))
         assertFalse(studio.message.contains("private error details"))
+        assertEquals("Make a QR code for https://example.org/visit", studio.history.single().request)
+        assertTrue(studio.history.single().reply.contains("on this phone"))
         assertTrue(studio.prompt.isEmpty())
         assertTrue(studio.items.isEmpty())
         val first = studio.draft
@@ -219,14 +221,17 @@ class ForgeStudioTest {
         assertEquals("Hello", studio.draft?.content)
     }
 
+    private fun blueprintPlanner(answer: (JSONObject) -> ForgeDraft) = RemotePlanner(OkHttpClient.Builder().addInterceptor {
+        val body = okio.Buffer().also { buffer -> it.request().body!!.writeTo(buffer) }.readUtf8()
+        val arguments = JSONObject.quote(answer(JSONObject(body)).json().toString())
+        val reply = """{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"one","type":"function","function":{"name":"make_blueprint","arguments":$arguments}}]}}]}"""
+        Response.Builder().request(it.request()).protocol(Protocol.HTTP_1_1).code(200)
+            .message("OK").body(reply.toResponseBody()).build()
+    }.build())
+
     @Test fun oversizedProviderNoteIsRejectedWithoutSubstitutingALocalDraft() = runBlocking {
         val oversized = note.copy(content = "a".repeat(300))
-        val arguments = JSONObject.quote(oversized.json().toString())
-        val reply = """{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"one","type":"function","function":{"name":"make_blueprint","arguments":$arguments}}]}}]}"""
-        val studio = studio(RemotePlanner(OkHttpClient.Builder().addInterceptor {
-            Response.Builder().request(it.request()).protocol(Protocol.HTTP_1_1).code(200)
-                .message("OK").body(reply.toResponseBody()).build()
-        }.build()))
+        val studio = studio(blueprintPlanner { oversized })
         val request = "Make an NFC note that says ${oversized.content}"
         studio.prompt = request
         studio.generate(cloud, demo = false)
@@ -235,6 +240,72 @@ class ForgeStudioTest {
         assertEquals(request, studio.prompt)
         assertTrue(studio.error, studio.error.contains("valid blueprint"))
         assertTrue(ForgeArchive(app).read().isEmpty())
+    }
+
+    @Test fun providerRevisionUsesOnlyTheLatestDraftAndRequestAndDoesNotSave() = runBlocking {
+        lateinit var body: JSONObject
+        val revised = note.copy(title = "Entry", content = "Welcome back")
+        val studio = studio(blueprintPlanner { body = it; revised })
+        studio.open(note)
+        studio.save(cloud)
+        studio.awaitIdle()
+        studio.pin()
+        studio.revise("rename to Home", cloud)
+        val request = "Call it Entry and change the message to Welcome back"
+        var cleared = false
+        studio.reviseWithProvider(request, cloud, demo = false) { cleared = true }
+        assertTrue(studio.generating)
+        assertTrue(studio.progress.contains(cloud.provider.title))
+        studio.awaitIdle()
+        val messages = body.getJSONArray("messages")
+        assertEquals(2, messages.length())
+        val input = JSONObject(messages.getJSONObject(1).getString("content"))
+        assertEquals(2, input.length())
+        assertEquals(note.copy(title = "Home"), ForgeDraft.fromJson(input.getJSONObject("blueprint")))
+        assertEquals(request, input.getString("request"))
+        assertFalse(body.toString().contains("rename to Home"))
+        assertEquals(1, body.getJSONArray("tools").length())
+        assertTrue(cleared)
+        assertEquals(revised, studio.draft)
+        assertEquals("Renamed the blueprint. Updated the NFC note text.", studio.history.last().reply)
+        assertEquals(note, studio.pinned?.draft)
+        assertEquals(note, ForgeArchive(app).read().single().draft)
+        assertNull(studio.review)
+    }
+
+    @Test fun providerRevisionRejectsUnsafeInputAndUntrustedReplies() = runBlocking {
+        val pending = cloud.copy(key = "pending-key")
+        var answer = note
+        val calls = AtomicInteger()
+        val studio = ForgeStudio(app, this, blueprintPlanner { calls.incrementAndGet(); answer }) { pending }
+        studio.awaitIdle()
+        studio.open(note)
+        studio.reviseWithProvider("rename to Home", offline, false)
+        studio.reviseWithProvider("rename to Home", cloud, true)
+        for (input in listOf(pending.key, cloud.key, "x".repeat(1001))) studio.reviseWithProvider(input, cloud, false)
+        for (input in listOf(pending.key, cloud.key, "")) {
+            studio.open(note.copy(content = input))
+            studio.reviseWithProvider("rename to Home", cloud, false)
+        }
+        studio.awaitIdle()
+        assertEquals(0, calls.get())
+        studio.open(note)
+        studio.reviseWithProvider("rename to Home", cloud, false)
+        studio.stopGenerating()
+        studio.awaitIdle()
+        assertEquals(0, calls.get())
+        val bad = listOf(note.copy(type = ForgeType.QR), note.copy(content = "Invented"),
+            note.copy(title = "Home", content = "Home"),
+            note.copy(title = pending.key), note.copy(title = cloud.key), note)
+        for (candidate in bad) {
+            answer = candidate
+            studio.reviseWithProvider("rename to Home", cloud, false)
+            studio.awaitIdle()
+            assertTrue(studio.error.isNotBlank())
+            assertEquals(note, studio.draft)
+            assertTrue(studio.history.isEmpty())
+        }
+        assertEquals(bad.size, calls.get())
     }
 
     @Test fun localRevisionsPreserveSavedAndPinnedCopiesAndNeverAskTheProvider() = runBlocking {
@@ -255,13 +326,37 @@ class ForgeStudioTest {
         }
         assertEquals("", studio.revise("rename to ${cloud.key}", cloud))
         assertTrue(studio.error.contains("key"))
+        assertTrue(studio.history.isEmpty())
         assertEquals("", studio.revise("rename to Home", cloud))
         assertEquals(note.copy(title = "Home"), studio.draft)
+        assertEquals("", studio.revise("set text to Welcome back", cloud))
+        assertEquals(note.copy(title = "Home", content = "Welcome back"), studio.draft)
+        assertEquals(listOf("rename to Home", "set text to Welcome back"), studio.history.map { it.request })
         assertEquals(note, studio.saved?.draft)
         assertEquals(note, studio.pinned?.draft)
         assertEquals(note, ForgeArchive(app).read().single().draft)
         assertEquals("Unrelated request", studio.prompt)
         assertEquals(0, calls.get())
+    }
+
+    @Test fun historyIsBoundedAndBelongsOnlyToTheOpenEditor() = runBlocking {
+        val studio = studio()
+        studio.open(ForgeDraft("Remote"))
+        studio.revise("keep only Power and Mute", offline)
+        studio.revise("switch to LG", offline)
+        assertEquals(listOf("Power", "Mute"), studio.draft?.buttons)
+        assertTrue(studio.history.last().reply.contains("LG"))
+        repeat(7) { studio.revise("rename to Room $it", offline) }
+        assertEquals((1..6).map { "rename to Room $it" }, studio.history.map { it.request })
+        studio.save(offline)
+        studio.awaitIdle()
+        assertEquals(6, studio.history.size)
+        assertFalse(prefs.getString("items", "")!!.contains("rename to"))
+        studio.open(note)
+        assertTrue(studio.history.isEmpty())
+        studio.revise("rename to Home", offline)
+        studio.close()
+        assertTrue(studio.history.isEmpty())
     }
 
     @Test fun cancellationSkipsOfflineFallbackAndLeavesPromptForRetry() = runBlocking {
