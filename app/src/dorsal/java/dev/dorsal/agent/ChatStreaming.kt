@@ -31,6 +31,7 @@ internal class ChatStreaming(client: OkHttpClient? = null, private val network: 
     suspend fun reply(
         turns: List<Pair<String, String>>, question: String, settings: AgentSettings,
         extraProtectedSecret: String = "",
+        image: ChatImage? = null,
         onText: suspend (String) -> Unit
     ): String = withContext(Dispatchers.IO) {
         val provider = settings.provider
@@ -59,14 +60,21 @@ internal class ChatStreaming(client: OkHttpClient? = null, private val network: 
         val target = endpoint.toHttpUrl()
         val responses = target.encodedPath.endsWith("/responses")
         val azure = target.host.endsWith(".openai.azure.com")
-        val messages = JSONArray((turns + ("user" to question)).map { (role, text) ->
-            JSONObject().put("role", role).put("content", text)
-        })
+        val messages = JSONArray()
+        val system = CHAT_SYSTEM_PROMPT + "\n\n" + flipperCapabilities()
+        if (!responses) messages.put(JSONObject().put("role", "system").put("content", system))
+        for ((role, text) in turns) messages.put(JSONObject().put("role", role).put("content", text))
+        val content: Any = if (image == null) question else JSONArray()
+            .put(JSONObject().put("type", if (responses) "input_text" else "text").put("text", question))
+            .put(JSONObject().put("type", if (responses) "input_image" else "image_url").put("image_url",
+                if (responses) image.dataUrl else JSONObject().put("url", image.dataUrl)))
+        messages.put(JSONObject().put("role", "user").put("content", content))
         val body = JSONObject().put("model", model).put("stream", true)
             .put(if (responses) "input" else "messages", messages)
             .put(if (responses) "max_output_tokens" else if (azure || provider == Provider.OPENAI ||
                 target.host == "api.openai.com") "max_completion_tokens" else "max_tokens", 2_048)
         if (responses || provider == Provider.OPENAI) body.put("store", false)
+        if (responses) body.put("instructions", system)
         val request = Request.Builder().url(target).header("Accept", "text/event-stream").apply {
             if (key.isNotEmpty()) {
                 if (azure) header("api-key", key) else header("Authorization", "Bearer $key")
@@ -85,6 +93,8 @@ internal class ChatStreaming(client: OkHttpClient? = null, private val network: 
                 try {
                     ensureActive()
                     call.execute().use { response ->
+                        if (!response.isSuccessful && response.isContextRejection()) throw contextLimit(retryWithoutHistory = true)
+                        if (response.code == 429) throw PlanningFailure("The provider is rate limiting requests. Try again later.")
                         if (!response.isSuccessful) throw PlanningFailure("${provider.title} returned HTTP ${response.code}.")
                         val source = response.body?.source() ?: invalidChatReply()
                         source.readChat(responses, protected) { text -> ensureActive(); onText(text) }
@@ -111,6 +121,11 @@ internal class ChatStreaming(client: OkHttpClient? = null, private val network: 
 
 private const val MAX_TEXT = 32_768
 private const val MAX_STREAM_BYTES = 524_288L
+private const val CHAT_SYSTEM_PROMPT = "You are Dorsal, a friendly assistant that helps people use a Flipper Zero. " +
+    "Keep answers clear and concise, use simple everyday words, and avoid jargon unless the user used it first. " +
+    "In this chat you cannot execute device actions; when a device task is needed, explain the next simple step and " +
+    "let the person use the Flipper tools or approve an action. If a clear photo would help identify something, ask " +
+    "the person to attach one with Add photo. Never claim you ran a device action or saw an image that was not provided."
 private fun invalidChatReply(): Nothing = throw PlanningFailure("The provider returned an incomplete or invalid chat reply.")
 
 private suspend fun BufferedSource.readChat(
@@ -140,14 +155,21 @@ private suspend fun BufferedSource.readChat(
         }
         val json = providerJson(event)
         val frame = json.nextValue() as? JSONObject ?: invalidChatReply()
-        if (json.nextClean() != '\u0000' || frame.has("error")) invalidChatReply()
+        if (json.nextClean() != '\u0000') invalidChatReply()
+        if (frame.isContextRejection() || frame.optJSONObject("response")?.isContextRejection() == true) throw contextLimit()
+        if (!frame.isNull("error")) invalidChatReply()
         val delta = if (responses) {
             when (frame.optString("type")) {
                 "response.completed" -> {
                     completed = true
                     break
                 }
-                "response.failed", "response.incomplete", "error" -> invalidChatReply()
+                "response.incomplete" -> {
+                    if (frame.optJSONObject("response")?.optJSONObject("incomplete_details")?.opt("reason") ==
+                        "max_output_tokens") throw outputLimit()
+                    invalidChatReply()
+                }
+                "response.failed", "error" -> invalidChatReply()
                 "response.output_text.delta" -> frame.opt("delta") as? String ?: invalidChatReply()
                 else -> null
             }
@@ -155,7 +177,7 @@ private suspend fun BufferedSource.readChat(
             val choice = frame.optJSONArray("choices")?.optJSONObject(0)
             when (choice?.opt("finish_reason")) {
                 null, JSONObject.NULL, "stop" -> Unit
-                "length" -> throw PlanningFailure("The provider stopped before finishing the reply because it reached a length limit.")
+                "length" -> throw outputLimit()
                 "content_filter" -> throw PlanningFailure("The provider filtered the reply.")
                 else -> invalidChatReply()
             }

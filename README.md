@@ -2,15 +2,15 @@
 
 Use your Flipper Zero as the interface for an assistant that runs on your Android phone. Choose a task with the physical buttons and read the result on the Flipper’s display. You can also ask a question on your phone and pin a set of checks to the hardware menu.
 
-**[Download Dorsal 0.7.10 for Android](https://github.com/thekozugroup/Dorsal/releases/download/v0.7.10/Dorsal-0.7.10.apk)** · Android 8.0 or later · [Release notes and checksum](https://github.com/thekozugroup/Dorsal/releases/tag/v0.7.10)
+**[Download Dorsal 0.8.0 for Android](https://github.com/thekozugroup/Dorsal/releases/download/v0.8.0/Dorsal-0.8.0.apk)** · Android 8.0 or later · [Release notes and checksum](https://github.com/thekozugroup/Dorsal/releases/tag/v0.8.0)
 
-**Updating from 0.7.7 or 0.7.8?** Install the APK directly over your current version. **Moving from 0.7.6 or earlier?** The signing key changed. Copy anything you need before uninstalling: uninstalling deletes local chats, settings and blueprints. Then install the APK above.
+**Updating from 0.7.7 or later?** Install the APK directly over your current version. **Moving from 0.7.6 or earlier?** The signing key changed. Copy anything you need before uninstalling: uninstalling deletes local chats, settings and blueprints. Then install the APK above.
 
 ![Dorsal chat, conversation history, Forge, Apps and Settings](docs/screens.png)
 
 This directory is a standalone Android Studio project. It includes **Vesper Device**, a smaller Bluetooth diagnostics edition based on the original V3SP3R interface. The two editions have separate app IDs. You can keep both installed. Connect only one app to the Flipper at a time.
 
-[GitHub releases](https://github.com/thekozugroup/Dorsal/releases) · [Setup and app journeys](docs/JOURNEYS.md) · [Quality review](QA.md)
+[GitHub releases](https://github.com/thekozugroup/Dorsal/releases) · [Setup and app journeys](docs/JOURNEYS.md) · [Physical helper validation](docs/PHYSICAL.md) · [Quality review](QA.md)
 
 ## First use
 
@@ -28,11 +28,23 @@ The frosted dock has five icons. Each has a spoken label and a selected state. T
 
 * **Chat** lets you send a question or use the plus button for a specific task. Tap the dolphin for the current device and its physical controls.
 * **History** lets you search by device or message and read saved chats offline. Chats associated with a Flipper continue on that Flipper; model-only chats can be resumed without one. Use the trash button inside a conversation to delete one, or on the unfiltered list to clear all. Each deletion needs confirmation.
-* **[Forge](docs/FORGE.md)** creates and uploads files. Make editable TV remotes, QR codes and NFC notes, or enter a BadUSB script for storage only. Try “Make an LG TV remote with volume and mute”. Save a blueprint, export the file or pin it to the Flipper menu. Every upload shows the full path, size and contents for one-shot confirmation first. Demo simulates device transfers. Local saves and exports still create real files.
+* **[Forge](docs/FORGE.md)** creates and uploads files. Make editable TV remotes, QR codes and NFC notes, or enter a BadUSB script for storage only. Try “Make an LG TV remote with volume and mute”. Save a blueprint, export the file or pin it to the Flipper menu. Every upload shows the full path, size and contents for one-shot confirmation first. After a TV remote or NFC note is saved on the Flipper, **Emulate on Flipper** can verify and load it into the RPC Infrared or NFC app; **Stop** ends that session. Infrared signals are sent only by a separate approved button action. Compatible RPC apps are required. Demo simulates device transfers; local saves and exports still create real files.
 * **Apps** lists [16 app shortcuts](docs/APPS.md). Search by name or filter by category. Tap an app to open a compatible installed copy on the Flipper. Most have a link to Flipper Lab. You can also type **Open Clock** or **Launch Snake**. Close Flipper controls before launching an app. Dorsal does not download or install app binaries.
 * **Settings** handles Bluetooth pairing, USB, provider setup and a five-part **Health check**. Starting a check while disconnected lets you choose the connection first. A check requested during another task runs when the Flipper is free if you stay on the page. **Clear pairing** disconnects and opens Android Bluetooth settings. Choose Forget there and on the Flipper. Chat history remains on this phone.
 
 With a model provider configured, choose **Start model conversation** for streaming replies, with or without a Flipper. Model replies and tool results appear in the same locally saved chat. **Send to [provider]** sends up to four recent successful model turns from this open chat, never tool results or earlier device requests. Choose **Use Flipper tools** or the plus button for bounded device checks and utilities. The chat shows the app’s current operation while it runs. Opening another saved chat, starting a new chat, or changing provider settings resets the context sent to the model without deleting archived turns.
+
+Basic assistant work stays headless on the Flipper. If you ask Dorsal to guide or orchestrate a multi-step task, it can request one bounded Flipper-native `message`, `menu` or `checklist` screen at a time (`show_task_ui`) and advance it only with the Flipper’s physical Up, Down, OK and Back buttons. Between these steps the Flipper shows a blank screen with **Dorsal** centered. The same prompt and simple guidance appear in the chat with a **Continue on Flipper** status, which clears when the choice is received. In a model conversation, **Add photo** attaches one photo to the next message when a visual check is needed; it is downsized locally, sent once and not saved in chat history. Model replies render Markdown formatting locally without showing raw markers or opening links. Generated screens are instructions, choices and progress, never device actions or approvals. Every model request includes a current capability manifest so the agent knows its tools and Flipper limits. See [guided UI](docs/GUIDED_UI.md) for the components, limits and the relationship to FlipCTL on Flipper One.
+
+With the separately installed **Dorsal Bridge** helper, guided tasks can also request bounded NFC and 125 kHz workflows:
+
+* `scan_nfc` reports only the detected NFC protocol family; `save_nfc` reads a supported card to a fresh `/ext/nfc/Dorsal-*.nfc` file. Supported families are NTAG/Ultralight, factory-default-key MIFARE Classic (complete reads only), MIFARE DESFire, FeliCa, SLIX, ST25TB and ISO15693. Protected or encrypted contents may be omitted; MIFARE Plus and non-default Classic keys are not supported.
+* `capture_handshake` emulates a temporary synthetic MIFARE Classic card, collects up to five reader authentication nonce pairs, and saves a fresh `/ext/nfc/Dorsal-*.txt` MFKey32-style analysis log. It does not recover keys or modify cards/readers.
+* `scan_lf_fob` identifies a supported 125 kHz protocol without writing a file. `save_lf_fob` saves decoded stock RFID data to a fresh `/ext/lfrfid/Dorsal-*.rfid` file. `save_lf_raw` records up to five seconds of raw ASK or PSK signal to a fresh `.ask` or `.psk` file.
+
+Every helper action that writes a file first shows a locally generated confirmation on the Flipper (**Save card / Cancel**, **Save handshake / Cancel**, **Save fob / Cancel**, or **Save capture / Cancel**). Back, Cancel, Stop, or a missing helper writes nothing, never overwrites an existing file, and never writes to a card or fob. Raw captures and handshake logs are analysis files, not clones or recovered credentials. Physical helper validation and remaining hardware limits are recorded in [physical helper validation](docs/PHYSICAL.md).
+
+Chat bounds the size of earlier turns. If the provider explicitly rejects the request for length, Dorsal can retry once with only the latest message. This does not delete earlier messages from your phone. If the latest message alone still exceeds the limit, shorten it or choose a model with more context.
 
 ## Updating Dorsal
 

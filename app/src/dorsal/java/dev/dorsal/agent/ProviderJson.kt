@@ -1,6 +1,8 @@
 package dev.dorsal.agent
 
+import okhttp3.Response
 import org.json.JSONException
+import org.json.JSONObject
 import org.json.JSONTokener
 
 /**
@@ -29,4 +31,24 @@ internal fun providerJson(text: String): JSONTokener {
     }
     if (depth != 0 || insideString) throw JSONException("Incomplete JSON")
     return JSONTokener(text)
+}
+
+private val contextCodes = setOf("context_length_exceeded", "max_context_length_exceeded",
+    "context_window_exceeded", "prompt_too_long", "input_too_long")
+
+internal fun JSONObject.isContextRejection(): Boolean {
+    val error = optJSONObject("error") ?: this
+    return error.optString("code") in contextCodes || error.optString("type") in contextCodes
+}
+
+internal fun Response.isContextRejection(): Boolean {
+    if (code == 413) return true
+    if (code != 400 && code != 422) return false
+    val source = body?.source() ?: return false
+    if (source.request(4097)) return false
+    return try {
+        val json = providerJson(source.readUtf8())
+        val result = (json.nextValue() as? JSONObject)?.isContextRejection() == true
+        result && json.nextClean() == '\u0000'
+    } catch (_: JSONException) { false }
 }

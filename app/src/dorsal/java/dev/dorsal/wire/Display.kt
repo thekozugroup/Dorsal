@@ -8,6 +8,13 @@ object Display {
     const val ROWS = 4
     const val CHARS = 20
 
+    /** Blank agent mode: no controls or hints, just the centered Dorsal wordmark. */
+    fun blank(): ByteArray {
+        val page = Page(drawLines = false)
+        page.text(46, 28, "Dorsal")
+        return page.data
+    }
+
     fun menu(items: List<String>, selected: Int, hint: String? = null): ByteArray {
         require(selected in items.indices) { "Pick an available device check" }
         val page = Page()
@@ -44,13 +51,70 @@ object Display {
         return page.data
     }
 
-    private class Page {
+    fun taskMenu(title: String, choices: List<String>, selected: Int): ByteArray {
+        require(title.trim().isNotEmpty() && title.length <= 20 && title.all { it in ' '..'~' })
+        require(choices.size in 1..4 && selected in choices.indices)
+        require(choices.all { it.trim().isNotEmpty() && it.length <= 20 && it.all { c -> c in ' '..'~' } })
+        val page = Page()
+        page.text(4, 1, title)
+        for (row in choices.indices) {
+            val top = 11 + row * 10
+            if (row == selected) {
+                page.bar(top)
+                page.text(2, top + 1, ">", inverted = true)
+            }
+            page.text(8, top + 1, choices[row], inverted = row == selected)
+        }
+        page.text(1, 55, "↑↓ Pick  OK Go  Back")
+        return page.data
+    }
+
+    fun taskMessage(title: String, lines: List<String>): ByteArray {
+        require(title.trim().isNotEmpty() && title.length <= 20 && title.all { it in ' '..'~' })
+        require(lines.size in 1..4 && lines.all { it.trim().isNotEmpty() && it.length <= 20 && it.all { c -> c in ' '..'~' } })
+        val page = Page()
+        page.text(4, 1, title)
+        lines.forEachIndexed { row, line -> page.text(4, 12 + row * 10, line) }
+        page.text(1, 55, "OK Next  Back Stop")
+        return page.data
+    }
+
+    fun taskChecklist(title: String, steps: List<TaskStep>): ByteArray {
+        require(title.trim().isNotEmpty() && title.length <= 20 && title.all { it in ' '..'~' })
+        require(steps.size in 1..4)
+        val page = Page()
+        page.text(4, 1, title)
+        steps.forEachIndexed { row, step ->
+            val top = 11 + row * 10
+            when (step.state) {
+                TaskStepState.ACTIVE -> {
+                    page.bar(top)
+                    page.text(2, top + 1, ">", inverted = true)
+                    page.text(12, top + 1, step.label, inverted = true)
+                }
+                TaskStepState.DONE -> {
+                    page.checkMark(3, top + 2)
+                    page.text(12, top + 1, step.label)
+                }
+                TaskStepState.PENDING -> {
+                    page.hollowSquare(3, top + 3)
+                    page.text(12, top + 1, step.label)
+                }
+            }
+        }
+        page.text(1, 55, "OK Next  Back Stop")
+        return page.data
+    }
+
+    private class Page(drawLines: Boolean = true) {
         val data = ByteArray(SIZE)
 
         init {
-            for (x in 0 until WIDTH) {
-                pixel(x, 9)
-                pixel(x, 52)
+            if (drawLines) {
+                for (x in 0 until WIDTH) {
+                    pixel(x, 9)
+                    pixel(x, 52)
+                }
             }
         }
 
@@ -82,6 +146,20 @@ object Display {
                 pixel(x, 4, false)
             }
             text(14, 1, "Dorsal")
+        }
+
+        fun checkMark(left: Int, top: Int) {
+            for (i in 0..2) pixel(left + i, top + i)
+            for (i in 0..3) pixel(left + 2 + i, top + 2 - i)
+        }
+
+        fun hollowSquare(left: Int, top: Int) {
+            for (i in 0..3) {
+                pixel(left + i, top)
+                pixel(left + i, top + 3)
+                pixel(left, top + i)
+                pixel(left + 3, top + i)
+            }
         }
 
         fun text(left: Int, top: Int, text: String, inverted: Boolean = false) {

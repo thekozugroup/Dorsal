@@ -2,6 +2,29 @@ package dev.dorsal
 
 import dev.dorsal.agent.normalizedCommand
 
+internal sealed interface InstalledApp {
+    val variants: Int
+    fun path(variant: Int): String
+}
+
+// Separately installed; deliberately not a chat command or catalog entry.
+internal object DorsalBridge : InstalledApp {
+    override val variants = 1
+    override fun path(variant: Int): String {
+        require(variant == 0)
+        return "/ext/apps/Tools/dorsal_bridge.fap"
+    }
+}
+
+/** Fixed RPC-mode NFC app; the compact test image must be installed at this path. */
+internal object NfcApp : InstalledApp {
+    override val variants = 1
+    override fun path(variant: Int): String {
+        require(variant == 0)
+        return "/ext/apps/NFC/nfc.fap"
+    }
+}
+
 /**
  * Paths are the Flipper catalog category + application alias or a verified bundled FAP.
  * See docs/APPS.md. Nothing from a chat message becomes a filename or argument.
@@ -12,7 +35,7 @@ internal enum class CatalogApp(
     val info: String,
     private val alias: String?,
     private val alternate: String? = null
-) {
+) : InstalledApp {
     SNAKE("Snake", "Games", "Open Snake 2.0 or the bundled Snake Game.", "snake20", "Games/snake_game"),
     FLAPPY_BIRD("Flappy Bird", "Games", "Open the installed arcade game.", "flappy_bird"),
     TETRIS("Tetris", "Games", "Open the installed block puzzle.", "tetris"),
@@ -31,9 +54,9 @@ internal enum class CatalogApp(
     DICE("Dice", "Games", "Open Dice D&D or Multi-Dice.", "dice_app", "Games/multi_dice");
 
     val lab: String? = alias?.let { "https://lab.flipper.net/apps/$it" }
-    val variants: Int get() = if (alternate == null) 1 else 2
+    override val variants: Int get() = if (alternate == null) 1 else 2
 
-    internal fun path(variant: Int): String {
+    override fun path(variant: Int): String {
         require(variant in 0 until variants)
         val stem = if (variant == 0) "$category/${alias ?: "ir_remote"}" else requireNotNull(alternate)
         return "/ext/apps/$stem.fap"
@@ -46,20 +69,4 @@ internal fun catalogCommand(text: String): CatalogApp? {
     if (verb != "open" && verb != "launch") return null
     val title = command.substringAfter(' ', "")
     return CatalogApp.entries.firstOrNull { it.title.equals(title, ignoreCase = true) }
-}
-
-internal suspend fun launchCatalogApp(rpc: RpcSession, app: CatalogApp): String = try {
-    if (rpc.launchInstalled(app)) "Opened ${app.title} on your Flipper."
-    else if (app.lab != null) "I couldn’t find ${app.title} on the SD card. Check the app in Flipper Lab."
-    else "I couldn’t find ${app.title}. Check the Infrared folder on your Flipper."
-} catch (error: DeviceStatus) {
-    when (error.code) {
-        4, 17 -> "Your Flipper is busy. Close its current app and try again."
-        5 -> "Insert a ready SD card in your Flipper."
-        9 -> "Your Flipper denied access to the SD card."
-        15, 16 -> "Your Flipper couldn’t open ${app.title}. Check that it matches your firmware."
-        else -> "Your Flipper declined the request (error ${error.code})."
-    }
-} catch (_: LinkError) {
-    "I couldn’t confirm whether ${app.title} opened. Check your Flipper’s screen."
 }

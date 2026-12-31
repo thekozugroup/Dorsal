@@ -279,6 +279,9 @@ class UsbUiTest {
         settle { model.online }
         assertNull(link.launched)
         ui.onNodeWithText("Open on Flipper").assertIsEnabled().performClick()
+        settle { model.actionProposal != null }
+        assertNull(link.launched)
+        ui.onNodeWithText("Approve").assertIsDisplayed().performClick()
         settle { model.messages.isNotEmpty() }
         assertEquals(path, link.launched)
         ui.onNodeWithText("Opened Clock on your Flipper.").assertIsDisplayed()

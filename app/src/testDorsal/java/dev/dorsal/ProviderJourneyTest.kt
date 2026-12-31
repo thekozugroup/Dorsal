@@ -94,7 +94,7 @@ class ProviderJourneyTest {
         tab("Settings")
         capture("settings-top")
         field("ChatGPT").performClick().assertIsSelected()
-        ui.onNodeWithText("Uses the OpenAI API", substring = true).assertExists()
+        ui.onNodeWithText("OpenAI API charges are separate from ChatGPT subscriptions.").assertExists()
         val save = ui.onNodeWithText("Save settings")
         save.assertIsNotEnabled()
         field("OpenAI API key").performTextInput("fixture-openai")
@@ -581,7 +581,7 @@ class ProviderJourneyTest {
         save.assertIsEnabled()
         for (address in listOf("http://one.example/v1", "https://one.example/v1?key=test")) {
             field("API endpoint").performTextReplacement(address)
-            ui.onNodeWithText("Enter an HTTPS address", substring = true).assertExists()
+            ui.onNodeWithText("Use HTTPS or a supported private HTTP address.", substring = true).assertExists()
             save.assertIsNotEnabled()
         }
         field("API endpoint").performTextReplacement("https://one.example/v1")

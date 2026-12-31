@@ -52,4 +52,54 @@ class DisplayTest {
         assertThrows(IllegalArgumentException::class.java) { Display.menu(items, -1) }
         assertThrows(IllegalArgumentException::class.java) { Display.menu(items, items.size) }
     }
+
+    @Test fun generatedTaskScreensUseFlipperRowsAndVisibleGuidance() {
+        val menu = Display.taskMenu("Key fob scan", listOf("Scan fob", "Skip"), 1)
+        assertEquals(1024, menu.size)
+        assertTrue(menu.dark(1, 21))
+        assertFalse(menu.dark(1, 11))
+        assertTrue(menu.copyOfRange(55 * 16, 1024).any { it.toInt() != 0 })
+        val message = Display.taskMessage("Hold fob", listOf("Tap the reader", "Keep still"))
+        assertEquals(1024, message.size)
+        assertTrue(message.copyOfRange(55 * 16, 1024).any { it.toInt() != 0 })
+        for (x in 0..127) {
+            assertTrue(menu.dark(x, 9) && menu.dark(x, 52))
+            assertTrue(message.dark(x, 9) && message.dark(x, 52))
+        }
+    }
+
+    @Test fun generatedTaskScreensRejectUnboundedText() {
+        assertThrows(IllegalArgumentException::class.java) { Display.taskMenu("", listOf("Go"), 0) }
+        assertThrows(IllegalArgumentException::class.java) { Display.taskMenu("Title", emptyList(), 0) }
+        assertThrows(IllegalArgumentException::class.java) { Display.taskMenu("Title", listOf("Go"), 1) }
+        assertThrows(IllegalArgumentException::class.java) { Display.taskMenu("Title", listOf("G".repeat(21)), 0) }
+        assertThrows(IllegalArgumentException::class.java) { Display.taskMessage("Title", emptyList()) }
+        assertThrows(IllegalArgumentException::class.java) { Display.taskMessage("Title", listOf("A\nB")) }
+    }
+
+    @Test fun checklistRendersDoneActiveAndPendingRows() {
+        val steps = listOf(
+            TaskStep("Read fob", TaskStepState.DONE),
+            TaskStep("Save scan", TaskStepState.ACTIVE),
+            TaskStep("Save handshake", TaskStepState.PENDING)
+        )
+        val frame = Display.taskChecklist("Key fob session", steps)
+        assertEquals(1024, frame.size)
+        assertTrue(frame.dark(1, 21))
+        assertFalse(frame.dark(1, 31))
+        assertTrue(frame.copyOfRange(55 * 16, 1024).any { it.toInt() != 0 })
+        assertThrows(IllegalArgumentException::class.java) { Display.taskChecklist("T", emptyList()) }
+        assertThrows(IllegalArgumentException::class.java) { Display.taskChecklist("T", List(5) {
+            TaskStep("S$it", TaskStepState.PENDING)
+        }) }
+    }
+
+    @Test fun blankModeShowsOnlyCenteredDorsal() {
+        val blank = Display.blank()
+        assertEquals(1024, blank.size)
+        assertFalse(blank.dark(1, 9))
+        assertFalse(blank.dark(1, 52))
+        assertTrue((46..81).any { x -> (28..34).any { y -> blank.dark(x, y) } })
+        assertTrue((0 until 64).all { y -> (0 until 40).all { x -> !blank.dark(x, y) } })
+    }
 }

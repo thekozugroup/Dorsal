@@ -4,6 +4,7 @@ import java.time.DateTimeException
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.nio.ByteBuffer
 
 enum class Key { UP, DOWN, RIGHT, LEFT, OK, BACK }
 
@@ -15,7 +16,17 @@ data class Reply(
     val values: Map<String, String> = emptyMap(),
     /** Only a short, physical key event is actionable. Other events have no key. */
     val key: Key? = null,
-)
+) {
+    internal var bridge: BridgeResponse? = null
+}
+
+internal class BridgeResponse(
+    val token: Int, val correlation: Int, val operation: Int, val nonce: Int,
+    val ttl: Int, val status: Int, val payload: ByteBuffer,
+) {
+    private val received = System.nanoTime()
+    fun expired() = System.nanoTime() - received >= ttl * 1_000_000L
+}
 
 /**
  * One decoder per BLE connection. Notifications may split even the length prefix or coalesce
@@ -169,6 +180,8 @@ private class Reader(private val bytes: ByteArray, private var pos: Int, private
                         36 -> Kind.CLOCK
                         40 -> Kind.VERSION
                         45 -> Kind.POWER
+                        58 -> Kind.APP_STATE
+                        65 -> Kind.APP_DATA
                         else -> { skip(); continue }
                     }
                     require(body == null) { "Conflicting RPC responses" }
@@ -180,6 +193,17 @@ private class Reader(private val bytes: ByteArray, private var pos: Int, private
 
         val payload = body ?: return Reply(id, status, more, Kind.UNKNOWN)
         if (status != 0) return Reply(id, status, more, kind)
+        if (kind == Kind.APP_DATA || kind == Kind.APP_STATE) {
+            if (id != 0 || more) return Reply(id, status, more, Kind.UNKNOWN)
+            if (kind == Kind.APP_DATA) return Reply(id, status, more, kind).also {
+                it.bridge = payload.bridgeResponse()
+            }
+            val state = if (payload.pos == payload.end) 0 else {
+                require(payload.field() == 1)
+                payload.int().also { require(payload.pos == payload.end && it in 0..1) }
+            }
+            return Reply(id, status, more, kind, mapOf("state" to state.toString()))
+        }
         if (kind == Kind.BUTTON) {
             val key = if (id == 0 && !more) payload.button() else null
             return Reply(id, status, more, kind, key = key)
@@ -201,6 +225,38 @@ private class Reader(private val bytes: ByteArray, private var pos: Int, private
             }
         }
         return Reply(id, status, more, kind, values)
+    }
+
+    private fun bridgeResponse(): BridgeResponse? {
+        if (pos == end || field() != 1 || wireType != 2) return null
+        val size = length()
+        if (size !in 24..536 || size != end - pos) return null
+        val data = ByteBuffer.wrap(bytes.copyOfRange(pos, end))
+        if (data.int != 0x44420102) return null // DB, version 1, response
+        val token = data.int
+        val correlation = data.int
+        val op = data.short.toInt()
+        val count = data.short.toInt()
+        val nonce = data.int
+        val ttl = data.int
+        if (token == 0 || correlation == 0 || nonce == 0 || ttl !in 1..30000 || count != data.remaining()) return null
+        if (count < 0 || count != data.remaining()) return null
+        if (!when (op) {
+                1 -> count == 8
+                3 -> count == 9
+                4 -> count == 13
+                5 -> count in 7..23
+                6 -> count in 7..71
+                7 -> count in 8..71
+                8 -> count in 8..102
+                9 -> count in 7..38
+                10 -> count in 7..70
+                else -> false
+            })
+            return null
+        val status = data.get().toInt()
+        if (status !in 0..9) return null
+        return BridgeResponse(token, correlation, op, nonce, ttl, status, data)
     }
 
     private fun checksum(): Map<String, String> {

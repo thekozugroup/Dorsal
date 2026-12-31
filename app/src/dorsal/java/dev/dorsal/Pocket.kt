@@ -6,7 +6,8 @@ import dev.dorsal.wire.Key
 
 /** Actions available on the frame currently shown on the Flipper. */
 internal enum class ControlGuide(val arrows: Boolean) {
-    MENU(true), FILE_MENU(true), RESULT(false), PAGES(true), FILE_REVIEW(false), FILE_RESULT(false)
+    MENU(true), FILE_MENU(true), RESULT(false), PAGES(true), FILE_REVIEW(false), FILE_RESULT(false),
+    TASK_MENU(true), TASK_MESSAGE(false), TASK_CHECKLIST(false), BLANK(false)
 }
 
 /** A physical short press translates to a menu action. A pinned question replays its checks

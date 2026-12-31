@@ -44,8 +44,13 @@ class ChatStreamingTest {
         assertFalse(payload.has("tools"))
         assertFalse(payload.has("store"))
         val messages = payload.getJSONArray("messages")
-        assertEquals(listOf("user", "assistant", "user"), (0..2).map { messages.getJSONObject(it).getString("role") })
-        assertEquals(listOf("Hey", "Hello", "Again?"), (0..2).map { messages.getJSONObject(it).getString("content") })
+        assertEquals(listOf("system", "user", "assistant", "user"),
+            (0..3).map { messages.getJSONObject(it).getString("role") })
+        assertEquals(listOf("Hey", "Hello", "Again?"),
+            (1..3).map { messages.getJSONObject(it).getString("content") })
+        val system = messages.getJSONObject(0).getString("content")
+        assertTrue(system.contains("Known Dorsal capabilities"))
+        assertTrue(system.contains("Not available"))
     }
 
     @Test fun responsesUsesInputAndIgnoresReasoningEvents() = runBlocking {
@@ -60,6 +65,34 @@ class ChatStreamingTest {
         val payload = JSONObject(request.body.readUtf8())
         assertTrue(payload.has("input"))
         assertFalse(payload.getBoolean("store"))
+        assertTrue(payload.getString("instructions").contains("Known Dorsal capabilities"))
+    }
+
+    @Test fun attachesPhotoOnlyToCurrentTurnInChatAndResponsesFormats() = runBlocking {
+        val image = ChatImage("data:image/jpeg;base64,/9j/AAAB")
+        server.enqueue(response(delta("That looks like a door fob.") + event("[DONE]")))
+        assertEquals("That looks like a door fob.",
+            client.reply(listOf("user" to "Hello", "assistant" to "Hi"), "What is this?", settings, image = image) {})
+        val payload = JSONObject(requireNotNull(server.takeRequest(1, TimeUnit.SECONDS)).body.readUtf8())
+        val messages = payload.getJSONArray("messages")
+        assertEquals(4, messages.length())
+        assertEquals("system", messages.getJSONObject(0).getString("role"))
+        assertEquals("Hello", messages.getJSONObject(1).getString("content"))
+        assertEquals("Hi", messages.getJSONObject(2).getString("content"))
+        val content = messages.getJSONObject(3).getJSONArray("content")
+        assertEquals("What is this?", content.getJSONObject(0).getString("text"))
+        assertEquals("image_url", content.getJSONObject(1).getString("type"))
+        assertEquals(image.dataUrl, content.getJSONObject(1).getJSONObject("image_url").getString("url"))
+
+        server.enqueue(response(event("""{"type":"response.output_text.delta","delta":"Looks like a fob."}""") +
+            event("""{"type":"response.completed"}""")))
+        assertEquals("Looks like a fob.", client.reply(emptyList(), "Identify this",
+            settings.copy(endpoint = server.url("/v1/responses").toString()), image = image) {})
+        val responses = JSONObject(requireNotNull(server.takeRequest(1, TimeUnit.SECONDS)).body.readUtf8())
+        val input = responses.getJSONArray("input").getJSONObject(0).getJSONArray("content")
+        assertEquals("input_text", input.getJSONObject(0).getString("type"))
+        assertEquals("input_image", input.getJSONObject(1).getString("type"))
+        assertEquals(image.dataUrl, input.getJSONObject(1).getString("image_url"))
     }
 
     @Test fun refusesSplitKeyBeforePublishingAnyPartOfIt() = runBlocking {
@@ -88,6 +121,41 @@ class ChatStreamingTest {
             val failure = runCatching { client.reply(emptyList(), "Question", settings) {} }.exceptionOrNull()
             assertEquals(reason, hint, (failure as PlanningFailure).hint)
         }
+    }
+
+    @Test fun onlyExplicitHttpContextRejectionsPermitHistoryRetry() = runBlocking {
+        val rejected = """{"error":{"code":"context_length_exceeded","message":"private server detail"}}"""
+        for ((status, body, retry) in listOf(
+            Triple(400, rejected, true), Triple(413, "", true), Triple(422, rejected, true),
+            Triple(400, """{"error":{"message":"context_length_exceeded"}}""", false),
+            Triple(400, rejected + " ".repeat(4097), false), Triple(429, rejected, false)
+        )) {
+            server.enqueue(MockResponse().setResponseCode(status).setBody(body))
+            val failure = runCatching { client.reply(emptyList(), "Question", settings) {} }.exceptionOrNull() as PlanningFailure
+            assertEquals(retry, failure.retryWithoutHistory)
+            assertFalse(failure.hint.contains("private server detail"))
+        }
+    }
+
+    @Test fun responsesReportsOutputLimitWithoutPermittingHistoryRetry() = runBlocking {
+        server.enqueue(response(event("""{"type":"response.output_text.delta","delta":"visible"}""") +
+            event("""{"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}""")))
+        val updates = mutableListOf<String>()
+        val failure = runCatching {
+            client.reply(emptyList(), "Question", settings.copy(endpoint = server.url("/v1/responses").toString())) { updates += it }
+        }.exceptionOrNull() as PlanningFailure
+        assertTrue(failure.tokenLimit)
+        assertFalse(failure.retryWithoutHistory)
+        assertEquals(listOf("visible"), updates)
+    }
+
+    @Test fun streamedContextErrorNeverRestartsAnInProgressReply() = runBlocking {
+        server.enqueue(response(delta("Working") + event("""{"error":{"code":"context_length_exceeded"}}""")))
+        val updates = mutableListOf<String>()
+        val failure = runCatching { client.reply(emptyList(), "Question", settings) { updates += it } }.exceptionOrNull() as PlanningFailure
+        assertTrue(failure.tokenLimit)
+        assertFalse(failure.retryWithoutHistory)
+        assertEquals(listOf("Working"), updates)
     }
 
     @Test fun officialOpenAiDisablesStorageAndAcceptsStopFollowedByDone() = runBlocking {

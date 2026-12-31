@@ -56,6 +56,31 @@ class ForgeStudioTest {
     private suspend fun CoroutineScope.studio(planner: RemotePlanner = RemotePlanner()) =
         ForgeStudio(app, this, planner).also { it.awaitIdle() }
 
+    @Test fun contextLimitKeepsForgeDraftAndOffersLocalApply() = runBlocking {
+        val calls = AtomicInteger()
+        val studio = studio(RemotePlanner(OkHttpClient.Builder().addInterceptor {
+            calls.incrementAndGet()
+            Response.Builder().request(it.request()).protocol(Protocol.HTTP_1_1).code(422).message("Rejected")
+                .body("""{"error":{"code":"context_length_exceeded","message":"private fixture text"}}""".toResponseBody()).build()
+        }.build()))
+        val drafts = listOf(note, note.copy(type = ForgeType.QR),
+            ForgeDraft("TV", ForgeType.REMOTE, buttons = listOf("Power")))
+        for (value in drafts) {
+            studio.open(value)
+            var cleared = false
+            studio.reviseWithProvider("rename to Home", cloud, false) { cleared = true }
+            studio.awaitIdle()
+            assertFalse(cleared)
+            assertNull(studio.revisionPreview)
+            assertEquals(value, studio.draft)
+            assertTrue(studio.error.contains("Use Apply"))
+            assertFalse(studio.error.contains("private fixture text"))
+            assertEquals("", studio.revise("rename to Home", cloud))
+            assertEquals(value.copy(title = "Home"), studio.draft)
+        }
+        assertEquals(3, calls.get())
+    }
+
     @Test fun newDraftPersistsOnlyOnSaveAndRestoresAsAnEditableCopy() = runBlocking {
         val studio = studio()
         assertTrue(studio.ready)

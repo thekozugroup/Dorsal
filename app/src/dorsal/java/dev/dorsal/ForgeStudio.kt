@@ -55,7 +55,8 @@ internal class ForgeStudio(
         val settings: AgentSettings,
         val form: AgentSettings?,
         val session: RpcSession,
-        val badUsb: Boolean = false
+        val badUsb: Boolean = false,
+        val emulate: Boolean = false
     )
     var review by mutableStateOf<Review?>(null)
         private set
@@ -109,6 +110,10 @@ internal class ForgeStudio(
     val message get() = notice.text
     var error by mutableStateOf("")
         private set
+    var emulation by mutableStateOf<ForgeType?>(null)
+        private set
+    val nfcEmulation get() = emulation == ForgeType.NFC
+    val irEmulation get() = emulation == ForgeType.REMOTE
     var pinned by mutableStateOf<Blueprint?>(null)
         private set
     val busy get() = progress.isNotEmpty()
@@ -319,9 +324,11 @@ internal class ForgeStudio(
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val candidate = try { planner.blueprint(text, settings, current) }
                 catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) {
+                catch (failure: Exception) {
                     ensureActive()
-                    error = "Couldn’t revise this blueprint. Try again or use Apply on this phone."
+                    error = if (failure is PlanningFailure && failure.tokenLimit)
+                        "${failure.hint} Use Apply for a local edit."
+                    else "Couldn’t revise this blueprint. Try again or use Apply on this phone."
                     return@launch
                 }
             ensureActive()
@@ -398,7 +405,8 @@ internal class ForgeStudio(
                     catch (cancel: CancellationException) { throw cancel }
                     catch (failure: PlanningFailure) {
                         if (!failure.canUseLocal) {
-                            error = "The provider couldn’t make a valid blueprint."
+                            error = if (failure.tokenLimit) "${failure.hint} Or choose a template."
+                            else "The provider couldn’t make a valid blueprint."
                             return@launch
                         }
                         fallback = failure.hint
@@ -498,6 +506,21 @@ internal class ForgeStudio(
         review = Review(file, settings, draftSettings(), rpc, badUsb = true)
     }
 
+    fun sendEmulate(settings: AgentSettings, demo: Boolean, rpc: RpcSession?) {
+        cancelReview()
+        val value = draft ?: return
+        if (busy || value.type == ForgeType.QR || !valid(value, settings)) return
+        val file = value.compile()
+        notice = Notice("")
+        error = ""
+        if (demo) {
+            notice = Notice("Demo only. Would emulate ${file.path}. Nothing was loaded.", connectionOnly = true)
+            return
+        }
+        if (rpc == null) { error = "Connect your Flipper first."; return }
+        review = Review(file, settings, draftSettings(), rpc, emulate = true)
+    }
+
     fun confirmSend(expected: Review, settings: AgentSettings, demo: Boolean, rpc: RpcSession?) {
         if (review !== expected) return
         review = null
@@ -505,18 +528,49 @@ internal class ForgeStudio(
             settings != expected.settings || draftSettings() != expected.form) return
         val file = expected.file
         error = ""
+        val snapshot = if (expected.emulate) draft else null
+        val emulateType = when {
+            expected.emulate && file.folder == "/ext/nfc" -> ForgeType.NFC
+            expected.emulate && file.folder == "/ext/infrared" -> ForgeType.REMOTE
+            else -> null
+        }
         val current = if (expected.badUsb) {
             val value = badUsbDraft ?: return
             compileBadUsb(value, settings) ?: return
         } else {
             val value = draft ?: return
+            if (expected.emulate && value.type != emulateType) return
             if (!valid(value, settings)) return
             value.compile()
         }
         if (current.path != file.path || current.text != file.text) return
-        progress = if (expected.badUsb) "Saving and verifying…" else "Sending and verifying…"
+        if (expected.emulate && emulateType == null) return
+        progress = when {
+            expected.emulate -> if (emulateType == ForgeType.NFC) "Starting NFC app…" else "Starting Infrared app…"
+            expected.badUsb -> "Saving and verifying…"
+            else -> "Sending and verifying…"
+        }
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
+                if (expected.emulate) {
+                    val type = emulateType ?: return@launch
+                    val stillApproved = {
+                        rpc === expected.session && !demo && settings == expected.settings &&
+                            draftSettings() == expected.form && draft == snapshot
+                    }
+                    val answer = if (type == ForgeType.NFC) rpc.emulateNfc(file, stillApproved)
+                        else rpc.emulateInfrared(file, stillApproved)
+                    ensureActive()
+                    val acknowledged = if (type == ForgeType.NFC) "Card load acknowledged"
+                        else "Remote load acknowledged"
+                    if (answer.startsWith(acknowledged)) {
+                        emulation = type
+                        notice = Notice("On Flipper: ${file.name}. $answer", connectionOnly = true)
+                    } else {
+                        error = answer
+                    }
+                    return@launch
+                }
                 val path = rpc.sendForge(file)
                 ensureActive()
                 if (expected.badUsb) {
@@ -542,9 +596,43 @@ internal class ForgeStudio(
         job.start()
     }
 
+    fun stopEmulate(settings: AgentSettings, demo: Boolean, rpc: RpcSession?) {
+        cancelReview()
+        val type = emulation ?: return
+        if (busy || demo || rpc == null) return
+        error = ""
+        progress = if (type == ForgeType.NFC) "Stopping NFC emulation…" else "Stopping Infrared remote…"
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val answer = if (type == ForgeType.NFC) rpc.stopNfc() else rpc.stopInfrared()
+                ensureActive()
+                if (answer.startsWith("Stopped ")) {
+                    emulation = null
+                    notice = Notice(answer, connectionOnly = true)
+                } else if (answer.startsWith("No ")) {
+                    emulation = null
+                    error = answer
+                } else {
+                    error = answer
+                }
+            } catch (cancel: CancellationException) {
+                error = "Connection interrupted. Check your Flipper before trying again."
+                throw cancel
+            } catch (_: Exception) {
+                error = "Couldn’t confirm stopping emulation. Check your Flipper before trying again."
+            } finally {
+                progress = ""
+                transfer = null
+            }
+        }
+        transfer = job
+        job.start()
+    }
+
     fun disconnected() {
         cancelReview()
         transfer?.cancel()
+        emulation = null
         // Verification belongs to the previous Flipper. Keep phone-side feedback
         // and interrupted-write warnings with the draft when changing links.
         if (notice.connectionOnly) notice = Notice("")

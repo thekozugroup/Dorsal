@@ -257,14 +257,12 @@ internal fun Settings(model: DorsalModel, home: () -> Unit, pair: () -> Unit, de
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(when (provider) {
                 Provider.OFFLINE -> if (current.provider != Provider.OFFLINE)
-                    "Save to run the assistant on this phone."
-                    else "Common questions and commands run on this phone. No API key needed."
-                Provider.OPENAI -> "Uses the OpenAI API. A ChatGPT subscription does not cover API usage."
+                    "Save to switch to offline mode."
+                    else "No account or API key needed."
+                Provider.OPENAI -> "OpenAI API charges are separate from ChatGPT subscriptions."
                 Provider.CUSTOM -> if (model.demo) "Leave demo to look up models."
-                    else "Enter your server’s API address. Tap Next to find models or save a model ID directly."
-                else -> if (provider == current.provider)
-                    "Typed questions go to ${provider.title}. Provider charges may apply."
-                    else "Save to send questions to ${provider.title}. Provider charges may apply."
+                    else "Enter an endpoint to find models, or enter a model ID."
+                else -> "Provider charges may apply."
             }, color = detail)
             if (!local) {
                 val shape = RoundedCornerShape(20.dp)
@@ -275,11 +273,11 @@ internal fun Settings(model: DorsalModel, home: () -> Unit, pair: () -> Unit, de
                     placeholder = { Text("https://example.com/v1") },
                     supportingText = { Text(addressError ?: when {
                         showAddressWarning -> KEY_IN_ADDRESS
-                        address.isBlank() -> "HTTPS, or HTTP on Tailscale or localhost"
-                        url == null -> "Enter an HTTPS address or use HTTP with a Tailscale name, IP or localhost. No credentials; only api-version in the query."
+                        address.isBlank() -> "HTTPS recommended."
+                        url == null -> "Use HTTPS or a supported private HTTP address. No keys in the URL."
                         keyInAddress -> "API base URL or full endpoint"
                         url.startsWith("http://") && !url.startsWith("http://127.0.0.1") ->
-                            "Requests go to $url\nHTTP relies on Tailscale to protect your key and prompts."
+                            "Requests go to $url\nHTTP relies on your VPN for privacy."
                         else -> "Requests go to $url"
                     }) },
                     isError = addressError != null || (address.isNotBlank() && (url == null || showAddressWarning)),
@@ -371,14 +369,14 @@ internal fun Settings(model: DorsalModel, home: () -> Unit, pair: () -> Unit, de
                         }
                     } else if (typingKey) RefreshModels(enabled = false) {}
                 }
-                Text("The provider receives your current chat or Forge request and tool definitions. Saved chats, blueprints and readings stay local. Saving replaces the previous provider key.",
+                Text("The provider receives your request and its context. Flipper results stay local.",
                     Modifier.focusRequester(providerNotice).focusable(),
                     fontSize = 14.sp, lineHeight = 20.sp, color = detail)
             } else if (current.key.isNotBlank()) Text("Saving removes your ${current.provider.title} key.", color = detail)
         }
         if (model.demo && notice == null) Text("Demo questions always run on device.", color = detail)
         if (generating) Text("Finish or stop the request in Forge before saving.", color = detail)
-        if (model.pending != null) Text("Wait for the current device task to finish before saving.", color = detail)
+        if (model.pending != null) Text("Wait for the current request before saving.", color = detail)
         Primary(if (model.saving) "Please wait…" else "Save settings", enabled = canSave, action = ::save)
         if (model.pin.isNotEmpty()) {
             Section("Pinned checks")
@@ -388,7 +386,7 @@ internal fun Settings(model: DorsalModel, home: () -> Unit, pair: () -> Unit, de
         }
         Section("On this phone")
         Group {
-            Option(Glyph.History, "Chat history", "Up to 100 saved chats with 200 turns each. Demo chats disappear when you exit the demo.", action = history)
+            Option(Glyph.History, "Chat history", "Saved on this phone", action = history)
             Option(Glyph.Save, "Updates", "Dorsal ${model.updates.currentVersion}", action = updates)
         }
         if (model.demo && model.messages.isNotEmpty()) FrostButton({ model.newChat(); home() }) { Text("New demo chat") }

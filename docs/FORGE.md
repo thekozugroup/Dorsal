@@ -1,6 +1,6 @@
 # Forge
 
-Forge is for creating, validating, reviewing and uploading files to Flipper storage. It does not execute them. Use the main chat for approved Flipper actions and readings.
+Forge is for creating, validating, reviewing and uploading files to Flipper storage. Saving or exporting a blueprint creates a file only. A separate **Emulate on Flipper** action can load a saved TV remote or NFC note into the appropriate RPC app after you confirm its review. Use the main chat for other approved Flipper actions and readings.
 
 Tap the hammer in the center of the navigation bar. A blueprint is an editable version of a file. You can create and save one before pairing a Flipper. A connected chat and the demo also recognize Forge requests.
 
@@ -23,12 +23,18 @@ Templates run directly on your phone. To check a server, [type a Forge request](
 * Choose **Connect by USB** or **Connect by Bluetooth** if you are offline. A connection leaves your blueprint open for review. Tap **Send by USB** or **Send to Flipper** to write this version to the SD card. Changing the copy on your phone leaves the card untouched.
 * **Try sending in demo** only previews the hardware action. Saving, deleting and exporting on your phone are real in demo mode too.
 * Before a real upload, Dorsal shows the exact path, byte count and file contents. Nothing is written until you confirm that review. Editing the blueprint, changing settings or conversations, switching links or disconnecting cancels the review.
+* **Emulate on Flipper** is available for a TV remote or NFC note while connected. Dorsal first checks that the exact blueprint file is already saved on the Flipper by size and MD5, then asks for a separate confirmation. If you confirm, it starts the fixed RPC app, waits for the app to report that it started, and loads the remote or card once. It never loads a different saved file. **Stop** ends that session and waits until the Flipper reports the app idle.
+  * NFC notes require the compact RPC NFC app at `/ext/apps/NFC/nfc.fap`. The acknowledgement does not prove that a physical reader read the card or that the card's configuration area is written.
+  * TV remotes require the RPC Infrared app at `/ext/apps/Infrared/infrared.fap`. Loading a remote sends no infrared. A separate approved **Press IR Remote volume up/down** action sends the button request; Dorsal reports only the Flipper acknowledgement, not a TV or garage response.
+  * The app or draft must still match the review. Editing, settings changes, disconnecting or pressing Stop cancels the flow. If the exit acknowledgement arrives while the Flipper is still closing the app, Dorsal waits briefly for the app loader to report idle.
 
 ## Revise on the phone
 
 Use **Revise on this phone** to make successive local edits without provider requests. Examples include “Rename it to Den_2”, “switch to LG”, “remove power”, “add volume up and mute”, “set text to Hello”, and “replace text with https://example.org/visit”. Recent accepted exchanges stay in memory until you close the blueprint. BadUSB scripts are not revised by this field and are never saved to the phone blueprint archive.
 
 With a provider configured, **Ask [provider]** handles requests that refer to the current QR code, NFC note, or TV remote, including several edits at once. It sends the current blueprint fields and your new request, not the exchange history or Flipper data. A valid proposal lists the changed fields. Choose **Apply changes** to update the editor or **Discard changes** to keep the existing draft. Saving or uploading still takes a separate action, and uploading still requires review.
+
+If the provider reaches a context or reply limit, Forge keeps the draft and request unchanged. Shorten the request, or use **Apply** for a local edit.
 
 Use **undo that** to restore the previous valid draft after a conversational edit. Undo works on the phone, even if you press **Ask [provider]**. It does not change saved, pinned or uploaded files. Manual changes, switching blueprints and changing settings clear the undo step.
 
@@ -44,7 +50,7 @@ The same editable templates, file preview, export, saved blueprints and pinned t
 
 Save a blueprint and choose **Pin to Flipper**. Open Flipper controls. In the physical menu choose the Forge entry, press **OK**, and check the folder and full filename. Press **OK** again to send, or **Back** to return. The phone also records the result in chat. Demo mode uses the on-screen buttons. The pin lasts for the phone session. Stop controls to change a pinned file.
 
-On the Flipper, exit controls and open the appropriate app. The QRCode app must be installed separately. Using an infrared remote requires a compatible TV. The stock and Momentum file formats were reviewed against source. Physical acceptance remains open.
+On the Flipper, exit controls and open the appropriate app. For a saved TV remote or NFC note, you can also use **Emulate on Flipper** as described above. The QRCode app must be installed separately. Using an infrared remote or an NFC card requires compatible hardware; physical acceptance remains open. The stock and Momentum file formats were reviewed against source.
 
 ## If sending stops
 

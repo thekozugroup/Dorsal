@@ -140,6 +140,29 @@ internal fun ForgePage(model: DorsalModel, pair: () -> Unit, usb: () -> Unit, di
             if (forge.dirty) Secondary(send, Modifier.fillMaxWidth().heightIn(min = 52.dp),
                 enabled = allowed) { Text(action, fontSize = 16.sp) }
             else Primary(action, if (model.isUsb && !running) Glyph.Usb else Glyph.Flipper, allowed, send)
+            if ((value.type == ForgeType.NFC || value.type == ForgeType.REMOTE) && file != null) {
+                val emulate = active && valid && model.canSubmit && !running
+                if (forge.emulation != null && !model.demo) {
+                    val nfc = forge.nfcEmulation
+                    Secondary({ focus.clearFocus(); model.stopForgeEmulation() },
+                        Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = emulate) {
+                        Text(if (nfc) "Stop NFC emulation" else "Stop Infrared remote")
+                    }
+                    Text(if (nfc) "NFC emulation is running on your Flipper. Stop it here when you are done."
+                        else "Infrared remote is loaded on your Flipper. Stop it here when you are done.",
+                        color = detail, fontSize = 13.sp)
+                } else {
+                    Secondary({ focus.clearFocus(); model.emulateBlueprint() },
+                        Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = emulate) {
+                        Text(if (model.demo) "Try emulating in demo" else "Emulate on Flipper")
+                    }
+                    if (!model.demo) Text(
+                        if (value.type == ForgeType.NFC)
+                            "Requires the compact RPC NFC app and the exact card already saved on your Flipper."
+                        else "Requires the RPC Infrared app and the exact remote already saved on your Flipper. Buttons need a separate approved action.",
+                        color = detail, fontSize = 13.sp)
+                }
+            }
         }
         var revision by remember(forge.editorId) { mutableStateOf("") }
         val provider = model.settings.provider.takeUnless { model.demo || it == Provider.OFFLINE }
@@ -160,7 +183,7 @@ internal fun ForgePage(model: DorsalModel, pair: () -> Unit, usb: () -> Unit, di
             Text("Apply")
         }
         if (provider != null) {
-            Text("Apply works on this phone. Ask ${provider.title} sends only this blueprint and your new request.",
+            Text("Ask ${provider.title} sends this draft and request. Apply stays local.",
                 color = detail, fontSize = 13.sp)
             Secondary({
                 focus.clearFocus()
@@ -221,21 +244,41 @@ internal fun ForgePage(model: DorsalModel, pair: () -> Unit, usb: () -> Unit, di
 @Composable
 private fun ForgeReviewDialog(model: DorsalModel, forge: ForgeStudio) {
     val review = forge.review ?: return
+    val emulateType = when (review.file.folder) {
+        "/ext/nfc" -> ForgeType.NFC
+        "/ext/infrared" -> ForgeType.REMOTE
+        else -> null
+    }
     val cancel = { forge.cancelReview(review) }
     DisposableEffect(review) { onDispose(cancel) }
     AlertDialog(onDismissRequest = cancel,
-        title = { Text(if (review.badUsb) "Save BadUSB script to Flipper?" else "Send to Flipper?") },
+        title = { Text(when {
+            review.emulate && emulateType == ForgeType.REMOTE -> "Load IR remote on Flipper?"
+            review.emulate -> "Emulate NFC card on Flipper?"
+            review.badUsb -> "Save BadUSB script to Flipper?"
+            else -> "Send to Flipper?"
+        }) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (review.badUsb) {
                     Text("This only writes the script to storage. Dorsal will not run it.")
+                }
+                if (review.emulate) {
+                    Text(if (emulateType == ForgeType.REMOTE)
+                        "Dorsal will open Infrared and load this saved remote. The exact file must already be on your Flipper. No infrared is sent until you approve a button action."
+                    else "Dorsal will open NFC and load this saved card. The exact file must already be on your Flipper. Reader readback and hardware approval are not verified.")
                 }
                 Text("${review.file.path} · ${review.file.size} B", fontWeight = FontWeight.SemiBold)
                 Text(review.file.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp)
             }
         },
         confirmButton = { FrostButton({ model.confirmBlueprint(review) }, enabled = model.canSubmit) {
-            Text(if (review.badUsb) "Save script" else "Confirm")
+            Text(when {
+                review.emulate && emulateType == ForgeType.REMOTE -> "Load remote"
+                review.emulate -> "Start emulation"
+                review.badUsb -> "Save script"
+                else -> "Confirm"
+            })
         } },
         dismissButton = { FrostButton(cancel) { Text("Cancel") } })
 }

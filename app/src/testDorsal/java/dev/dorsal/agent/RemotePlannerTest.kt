@@ -1,5 +1,8 @@
 package dev.dorsal.agent
 
+import dev.dorsal.wire.TaskScreen
+import dev.dorsal.wire.TaskStep
+import dev.dorsal.wire.TaskStepState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -17,6 +20,19 @@ import org.junit.Test
 import java.util.concurrent.TimeUnit
 
 class RemotePlannerTest {
+    @Test fun nativeToolsAcceptOnlyExactRegistryArguments() {
+        fun decode(name: String, args: String) = decodeNative(JSONObject().put("name", name).put("arguments", args))
+        assertEquals("Vol_up", decode("app_button_press", """{ "button": "up" }""").button?.key)
+        assertEquals("Open Clock", decode("app_start", """{"app":"clock"}""").title)
+        assertEquals("Exit IR Remote", decode("app_exit", "{}").title)
+        for (args in listOf("{}", """{"button":"Vol_up"}""", """{"button":1}""", """{"button":"up","key":1}""",
+            """{"button":"up","button":"down"}""", " ".repeat(128) + """{"button":"up"}""")) {
+            assertThrows(PlanningFailure::class.java) { decode("app_button_press", args) }
+        }
+        assertThrows(PlanningFailure::class.java) { decode("app_start", """{"app":"/ext/app.fap"}""") }
+        assertThrows(PlanningFailure::class.java) { decode("gui_input", "{}") }
+    }
+
     private val server = MockWebServer()
     private val settings = AgentSettings(Provider.OPENROUTER, key = "example-key")
     private val urls = mutableListOf<String>()
@@ -167,6 +183,144 @@ class RemotePlannerTest {
         for (question in listOf("Never fix my Flipper clock", "NEVER ring my phone", "Do NOT save this report"))
             assertNull(question, agent.proposeAction(question, settings))
         assertEquals(before, server.requestCount)
+    }
+
+    @Test fun guidedTaskUsesOnlyBoundedMenuMessageAndFinishTools() = runBlocking {
+        val planner = RemotePlanner(OkHttpClient.Builder().readTimeout(5_000, TimeUnit.MILLISECONDS)
+            .addInterceptor { chain ->
+                val request = chain.request()
+                chain.proceed(request.newBuilder().url(server.url(request.url.encodedPath)).build())
+            }.build())
+        server.enqueue(MockResponse().setBody(reply(call("show_task_ui",
+            args = """{"component":"menu","title":"Key fob","lines":[],"choices":["Scan fob","Skip"]}"""))))
+        val first = planner.taskUi("Help me scan a fob", emptyList(), null, settings)
+        assertEquals(TaskScreen("Key fob", choices = listOf("Scan fob", "Skip")),
+            (first as TaskUiPlan.Show).screen)
+        val body = JSONObject(server.takeRequest().body.readUtf8())
+        val tools = body.getJSONArray("tools")
+        val names = (0 until tools.length()).map {
+            val fn = tools.getJSONObject(it).getJSONObject("function")
+            assertFalse(fn.getJSONObject("parameters").getBoolean("additionalProperties"))
+            fn.getString("name")
+        }
+        assertEquals(listOf("show_task_ui", "finish_task", "scan_nfc", "save_nfc", "capture_handshake", "save_lf_fob", "scan_lf_fob", "save_lf_raw"), names)
+        assertTrue(tools.getJSONObject(0).getJSONObject("function").getJSONObject("parameters")
+            .getJSONObject("properties").has("steps"))
+        assertTrue(body.getJSONArray("messages").getJSONObject(0).getString("content").contains("headless"))
+        assertTrue(body.getJSONArray("messages").getJSONObject(0).getString("content").contains("Not available"))
+        assertTrue(body.getJSONArray("messages").getJSONObject(0).getString("content").contains("scan_nfc"))
+        assertTrue(body.getJSONArray("messages").getJSONObject(0).getString("content").contains("capture_handshake"))
+        assertTrue(body.getJSONArray("messages").getJSONObject(0).getString("content").contains("save_lf_fob"))
+        assertTrue(body.getJSONArray("messages").getJSONObject(0).getString("content").contains("scan_lf_fob"))
+        assertTrue(body.getJSONArray("messages").getJSONObject(0).getString("content").contains("save_lf_raw"))
+        assertTrue(body.getJSONArray("messages").getJSONObject(0).getString("content").contains("ST25TB"))
+        assertEquals(4096, body.getInt("max_tokens"))
+
+        server.enqueue(MockResponse().setBody(reply(call("show_task_ui",
+            args = """{"component":"checklist","title":"Key fob session","lines":[],"choices":[],
+                "steps":[{"label":"Scan fobs","state":"done"},{"label":"Save scan","state":"active"},
+                {"label":"Save handshake","state":"pending"}]}"""))))
+        val progress = planner.taskUi("Show progress", emptyList(), null, settings)
+        assertEquals(TaskStep("Scan fobs", TaskStepState.DONE), (progress as TaskUiPlan.Show).screen.steps[0])
+        assertEquals(TaskStepState.ACTIVE, progress.screen.steps[1].state)
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setBody(reply(call("scan_nfc", args = "{}"))))
+        assertEquals(TaskUiPlan.ScanNfc, planner.taskUi("Identify the card", emptyList(), null, settings))
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setBody(reply(call("save_nfc", args = "{}"))))
+        assertEquals(TaskUiPlan.SaveNfc, planner.taskUi("Save the card", emptyList(), null, settings))
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setBody(reply(call("capture_handshake", args = "{}"))))
+        assertEquals(TaskUiPlan.CaptureHandshake, planner.taskUi("Capture the handshake", emptyList(), null, settings))
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setBody(reply(call("save_lf_fob", args = "{}"))))
+        assertEquals(TaskUiPlan.SaveLfFob, planner.taskUi("Save the fob", emptyList(), null, settings))
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setBody(reply(call("scan_lf_fob", args = "{}"))))
+        assertEquals(TaskUiPlan.ScanLfFob, planner.taskUi("Identify the fob", emptyList(), null, settings))
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setBody(reply(call("save_lf_raw", args = "{}"))))
+        assertEquals(TaskUiPlan.SaveLfRaw(false), planner.taskUi("Capture the raw signal", emptyList(), null, settings))
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setBody(reply(call("save_lf_raw", args = """{"mode":"psk"}"""))))
+        assertEquals(TaskUiPlan.SaveLfRaw(true), planner.taskUi("Capture the raw PSK signal", emptyList(), null, settings))
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setBody(reply(call("finish_task",
+            args = """{"message":"Scanner handshake saved."}"""))))
+        val done = planner.taskUi("Help me scan a fob", listOf("Screen same; user selected «Scan fob»"),
+            "Scan fob", settings)
+        assertEquals(TaskUiPlan.Finish("Scanner handshake saved."), done)
+        val next = JSONObject(server.takeRequest().body.readUtf8())
+        val input = next.getJSONArray("messages").getJSONObject(1).getString("content")
+        assertTrue(input.contains("User selected: Scan fob"))
+        assertTrue(input.contains("Help me scan a fob"))
+    }
+
+    @Test fun guidedTaskRejectsMalformedOrUnboundedUi() = runBlocking {
+        val planner = RemotePlanner(OkHttpClient.Builder().readTimeout(5_000, TimeUnit.MILLISECONDS)
+            .addInterceptor { chain ->
+                val request = chain.request()
+                chain.proceed(request.newBuilder().url(server.url(request.url.encodedPath)).build())
+            }.build())
+        val invalid = listOf(
+            call("show_task_ui", args = """{"component":"menu","title":"T","lines":[],"choices":[]}"""),
+            call("show_task_ui", args = """{"component":"menu","title":"T","lines":["A"],"choices":["B"]}"""),
+            call("show_task_ui", args = """{"component":"menu","title":"${"T".repeat(21)}","lines":[],"choices":["B"]}"""),
+            call("show_task_ui", args = """{"component":"menu","title":"T","lines":[],"choices":["A","B","C","D","E"]}"""),
+            call("show_task_ui", args = """{"component":"message","title":"T","lines":["A\nB"],"choices":[]}"""),
+            call("show_task_ui", args = """{"component":"message","title":"T","lines":["A"],"choices":["B"],"html":"<b>"}"""),
+            call("show_task_ui", args = """{"component":"widget","title":"T","lines":["A"],"choices":[]}"""),
+            call("show_task_ui", args = """{"component":"checklist","title":"T","lines":[],"choices":[],"steps":[]}"""),
+            call("show_task_ui", args = """{"component":"checklist","title":"T","lines":[],"choices":[],
+                "steps":[{"label":"A","state":"blocked"}]}"""),
+            call("show_task_ui", args = """{"component":"checklist","title":"T","lines":[],"choices":[],
+                "steps":[{"label":"${"A".repeat(19)}","state":"active"}]}"""),
+            call("show_task_ui", args = """{"component":"checklist","title":"T","lines":[],"choices":[],
+                "steps":[{"label":"A","state":"active","extra":1}]}"""),
+            call("finish_task", args = """{"message":""}"""),
+            call("finish_task", args = """{"message":"ok","extra":1}"""),
+            call("scan_nfc", args = """{"x":1}"""),
+            call("save_nfc", args = """{"path":"/ext/nfc/evil.nfc"}"""),
+            call("capture_handshake", args = """{"path":"/ext/nfc/evil.txt"}"""),
+            call("save_lf_fob", args = """{"path":"/ext/lfrfid/evil.rfid"}"""),
+            call("scan_lf_fob", args = """{"protocol":"EM4100"}"""),
+            call("save_lf_raw", args = """{"path":"/ext/lfrfid/evil.ask"}"""),
+            call("save_lf_raw", args = """{"mode":"both"}"""),
+            call("unknown", args = """{}""")
+        )
+        for (response in invalid) {
+            server.enqueue(MockResponse().setBody(reply(response)))
+            assertThrows(PlanningFailure::class.java) {
+                runBlocking { planner.taskUi("Walk me through this", emptyList(), null, settings) }
+            }
+        }
+        assertEquals(invalid.size, server.requestCount)
+    }
+
+    @Test fun guidedTaskRateLimitFailureReturnsActionableHintWithoutSecretLeak() = runBlocking {
+        val planner = RemotePlanner(OkHttpClient.Builder().readTimeout(5_000, TimeUnit.MILLISECONDS)
+            .addInterceptor { chain ->
+                val request = chain.request()
+                chain.proceed(request.newBuilder().url(server.url(request.url.encodedPath)).build())
+            }.build())
+        server.enqueue(MockResponse().setResponseCode(429).setBody(settings.key))
+        val failure = try {
+            planner.taskUi("Help me scan a fob", emptyList(), null, settings)
+            null
+        } catch (error: PlanningFailure) {
+            error
+        }
+        assertNotNull(failure)
+        assertEquals("Too many requests. Try again later.", failure!!.hint)
+        assertFalse(failure.hint.contains(settings.key))
     }
 
     @Test fun directDeepSeekUsesItsOwnOptionsAndCollapsesSummary() = runBlocking {

@@ -10,12 +10,13 @@ import xml.etree.ElementTree as ET
 
 APP = Path(__file__).resolve().parents[1] / "app"
 GROUPS = {
-    "Design": "GroupLayout Launcher Light LightRender QrPreview wire.Display",
+    "Design": "GroupLayout Launcher Light LightRender Markdown QrPreview TaskUi wire.Display",
     "UX": "AccessibleControls AssistantDraftUi ForgeJourney ModelPicker PastChatsUi PrivateServerUi ProviderJourney Ui Updates UsbUi",
-    "Capability": ("ActionApproval ApkInstall CardFiles Catalog ForgeDraft ForgeRevision ForgeStudio "
+    "Capability": ("ActionApproval ApkInstall BridgeProtocol CardFiles Catalog ForgeDraft ForgeRevision ForgeStudio "
                    "GitHubUpdates Health History PocketForge Preferences Report TvRemotes "
-                   "agent.ChatStreaming agent.Endpoint agent.ForgeProvider agent.ModelDiscovery agent.PhoneAgent "
-                   "agent.RemotePlanner agent.PrivateEndpoint agent.conversation.ConversationClient "
+                   "NfcTransport agent.ChatImage agent.ChatStreaming agent.Endpoint agent.ForgeProvider "
+                   "agent.ModelDiscovery agent.PhoneAgent agent.RemotePlanner agent.PrivateEndpoint "
+                   "agent.UnsupportedPrompt agent.conversation.ConversationClient "
                    "device.DeviceRpc payload.Payloads"),
     "Bluetooth": "ForgeTransfer GattHandshake LinkModel MomentumDiscovery Momentum RpcSession wire.Wire",
     "USB": "UsbHost UsbLink UsbPort",

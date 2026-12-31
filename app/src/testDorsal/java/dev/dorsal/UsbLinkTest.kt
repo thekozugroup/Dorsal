@@ -8,8 +8,10 @@ import android.bluetooth.le.ScanCallback
 import android.os.Looper
 import androidx.lifecycle.viewModelScope
 import dev.dorsal.agent.AgentSettings
+import dev.dorsal.agent.PlanningFailure
 import dev.dorsal.agent.Provider
 import dev.dorsal.agent.Task
+import dev.dorsal.agent.TaskUiPlan
 import dev.dorsal.wire.Key
 import dev.dorsal.wire.Query
 import kotlinx.coroutines.CompletableDeferred
@@ -57,6 +59,11 @@ internal class SimulatedUsbLink(identity: String = "usb:sample") : UsbLink {
     var screensStarted = 0
     var screensStopped = 0
     var launched: String? = null
+    val loads = mutableListOf<String>()
+    var confirmStart = true
+    var rejectControl = false
+    var rejectLoad = false
+    val controls = mutableListOf<Pair<Int, String>>()
 
     override suspend fun start() = 0
     override suspend fun next(): Packet = input.receive()
@@ -114,7 +121,7 @@ internal class SimulatedUsbLink(identity: String = "usb:sample") : UsbLink {
         check(body.number() == body.available())
         val command = tag ushr 3
         commands += command
-        val path = if (command in listOf(11, 13, 14, 16, 24, 28)) body.bytes(1).decodeToString() else ""
+        val path = if (command in listOf(11, 13, 14, 16, 24, 28, 48)) body.bytes(1).decodeToString() else ""
         val query = when (command) {
             5 -> Query.PING
             39 -> Query.VERSION
@@ -152,7 +159,8 @@ internal class SimulatedUsbLink(identity: String = "usb:sample") : UsbLink {
                 field(4)
             }
             38 -> field(4)
-            17 -> field(18)
+            17 -> if (launched == CatalogApp.IR_REMOTE.path(1) || launched == NfcApp.path(0))
+                field(18, byteArrayOf(8, 1)) else field(18)
             66 -> byteArrayOf(16, 1) + field(4)
             28 -> field(29, byteArrayOf(8) + n(8192) + byteArrayOf(16) + n(4096))
             24 -> when {
@@ -173,7 +181,25 @@ internal class SimulatedUsbLink(identity: String = "usb:sample") : UsbLink {
                     .joinToString("") { "%02x".format(it) }
                 field(15, field(1, checksum.encodeToByteArray()))
             }
-            16 -> { launched = path; field(4) }
+            16 -> {
+                launched = path
+                if (path == CatalogApp.IR_REMOTE.path(1) || path == NfcApp.path(0)) {
+                    check(body.bytes(2).decodeToString() == "RPC" && body.available() == 0)
+                    reply(0, field(58, if (confirmStart) byteArrayOf(8, 1) else byteArrayOf()))
+                }
+                field(4)
+            }
+            48 -> {
+                loads += path
+                check(launched == NfcApp.path(0) || launched == CatalogApp.IR_REMOTE.path(1))
+                if (rejectLoad) byteArrayOf(16, 22) + field(4) else field(4)
+            }
+            47, 49, 50, 75 -> {
+                controls += command to if (command == 49 || command == 75) body.bytes(1).decodeToString() else ""
+                check(body.available() == 0)
+                if (command == 47) launched = null
+                if (rejectControl) byteArrayOf(16, 22) + field(4) else field(4)
+            }
             26 -> { screensStarted++; field(4) }
             27 -> { screensStopped++; field(4) }
             else -> error("Unexpected request $command")
@@ -412,8 +438,206 @@ class UsbLinkTest {
         link.files[appPath] = byteArrayOf(1)
         model.ask("Open Clock")
         main.idle()
+        assertNull(link.launched)
+        val proposal = requireNotNull(model.actionProposal)
+        model.approveAction(proposal)
+        model.approveAction(proposal)
+        main.idle()
+        assertEquals(1, link.commands.count { it == 16 })
         assertEquals(appPath, link.launched)
         assertTrue(model.messages.last().reply.contains("Opened Clock"))
+    }
+
+    private fun review(command: String): ActionProposal {
+        model.ask(command)
+        main.idle()
+        return requireNotNull(model.actionProposal) { model.messages.last().reply }
+    }
+
+    @Test fun expiredReplacedChangedOrDisconnectedApprovalDoesNotLaunch() {
+        connect()
+        val path = CatalogApp.CLOCK.path(0)
+        link.files[path] = byteArrayOf(1)
+        val expired = review("Open Clock")
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(30))
+        model.approveAction(expired)
+        main.idle()
+        val replaced = review("Open Clock")
+        val current = review("Open Clock")
+        model.approveAction(replaced)
+        main.idle()
+        assertSame(current, model.actionProposal)
+        link.files[path] = byteArrayOf(1, 2)
+        model.approveAction(current)
+        main.idle()
+        val disconnected = review("Open Clock")
+        link.detach()
+        main.idle()
+        model.approveAction(disconnected)
+        main.idle()
+        assertNull(link.launched)
+    }
+
+    @Test fun approvedInfraredControlsUseOnlyTheExactRpcKeysAndTags() {
+        connect()
+        link.files[CatalogApp.IR_REMOTE.path(1)] = byteArrayOf(1)
+        model.approveAction(review("Open IR Remote"))
+        main.idle()
+        val commands = listOf("Press IR Remote volume up", "Release IR Remote", "Tap IR Remote volume down", "Exit IR Remote")
+        for ((index, command) in commands.withIndex()) {
+            val approval = review(command)
+            assertEquals(index, link.controls.size)
+            link.rejectControl = index == 2
+            model.approveAction(approval)
+            main.idle()
+            if (link.rejectControl) assertTrue(model.messages.last().reply.contains("status 22"))
+        }
+        assertEquals(listOf(49 to "Vol_up", 50 to "", 75 to "Vol_dn", 47 to ""), link.controls)
+        assertFalse(23 in link.commands)
+        model.ask("Release IR Remote")
+        main.idle()
+        assertNull(model.actionProposal)
+    }
+
+    @Test fun fallbackOrUnconfirmedInfraredLaunchDoesNotEnableButtons() {
+        connect()
+        link.confirmStart = false
+        for (variant in 0..1) {
+            link.files[CatalogApp.IR_REMOTE.path(variant)] = byteArrayOf(1)
+            model.approveAction(review("Open IR Remote"))
+            main.idle()
+            assertEquals(CatalogApp.IR_REMOTE.path(variant), link.launched)
+            model.ask("Tap IR Remote volume up")
+            main.idle()
+            assertNull(model.actionProposal)
+            assertTrue(link.controls.isEmpty())
+        }
+    }
+
+    @Test fun reviewedNfcEmulationLoadsTheExactSavedCardOnce() {
+        connect()
+        val draft = ForgeDraft("Lobby", ForgeType.NFC, content = "Test card")
+        val file = draft.compile()
+        link.files[NfcApp.path(0)] = byteArrayOf(1)
+        link.files[file.path] = file.text.encodeToByteArray()
+        model.forge.open(draft)
+        model.emulateBlueprint()
+        main.idle()
+        assertNull(link.launched)
+        assertTrue(link.loads.isEmpty())
+        val review = requireNotNull(model.forge.review)
+        assertTrue(review.emulate)
+        assertEquals(file.path, review.file.path)
+        assertEquals(file.text, review.file.text)
+        model.confirmBlueprint(review)
+        model.confirmBlueprint(review)
+        main.idle()
+        assertEquals(NfcApp.path(0), link.launched)
+        assertEquals(listOf(file.path), link.loads)
+        assertTrue(model.forge.message.contains("physical readback was not verified"))
+        assertTrue(model.forge.nfcEmulation)
+        model.stopForgeEmulation()
+        main.idle()
+        assertFalse(model.forge.nfcEmulation)
+        assertNull(link.launched)
+        assertEquals("Stopped NFC emulation.", model.forge.message)
+    }
+
+    @Test fun staleOrDeniedNfcReviewNeverStartsOrLoadsCard() {
+        connect()
+        val draft = ForgeDraft("Lobby", ForgeType.NFC, content = "Test card")
+        val file = draft.compile()
+        link.files[NfcApp.path(0)] = byteArrayOf(1)
+        link.files[file.path] = file.text.encodeToByteArray()
+        model.forge.open(draft)
+        model.emulateBlueprint()
+        val stale = requireNotNull(model.forge.review)
+        model.forge.edit(draft.copy(content = "Different card"))
+        model.confirmBlueprint(stale)
+        main.idle()
+        assertNull(link.launched)
+        assertTrue(link.loads.isEmpty())
+        model.forge.edit(draft)
+        model.emulateBlueprint()
+        val denied = requireNotNull(model.forge.review)
+        model.forge.cancelReview(denied)
+        model.confirmBlueprint(denied)
+        main.idle()
+        assertNull(link.launched)
+        assertTrue(link.loads.isEmpty())
+    }
+
+    @Test fun unconfirmedNfcStartDoesNotLoadTheCard() {
+        connect()
+        val draft = ForgeDraft("Lobby", ForgeType.NFC, content = "Test card")
+        val file = draft.compile()
+        link.files[NfcApp.path(0)] = byteArrayOf(1)
+        link.files[file.path] = file.text.encodeToByteArray()
+        link.confirmStart = false
+        model.forge.open(draft)
+        model.emulateBlueprint()
+        val review = requireNotNull(model.forge.review)
+        model.confirmBlueprint(review)
+        main.idle()
+        assertTrue(link.loads.isEmpty())
+        assertTrue(model.forge.error.contains("APP_STARTED was not confirmed"))
+    }
+
+    @Test fun reviewedIrEmulationLoadsSavedRemoteAndAllowsApprovedButtonThenStops() {
+        connect()
+        val draft = ForgeDraft("Lounge", ForgeType.REMOTE,
+            buttons = listOf("Volume up", "Volume down"))
+        val file = draft.compile()
+        link.files[CatalogApp.IR_REMOTE.path(1)] = byteArrayOf(1)
+        link.files[file.path] = file.text.encodeToByteArray()
+        model.forge.open(draft)
+        model.emulateBlueprint()
+        main.idle()
+        assertNull(link.launched)
+        assertTrue(link.loads.isEmpty())
+        val review = requireNotNull(model.forge.review)
+        assertTrue(review.emulate)
+        assertEquals(file.path, review.file.path)
+        model.confirmBlueprint(review)
+        main.idle()
+        assertEquals(CatalogApp.IR_REMOTE.path(1), link.launched)
+        assertEquals(listOf(file.path), link.loads)
+        assertTrue(model.forge.irEmulation)
+        assertTrue(model.forge.message.contains("No infrared was transmitted"))
+        model.ask("Press IR Remote volume up")
+        main.idle()
+        val press = requireNotNull(model.actionProposal)
+        model.approveAction(press)
+        main.idle()
+        assertEquals(49 to "Vol_up", link.controls.last())
+        model.stopForgeEmulation()
+        main.idle()
+        assertFalse(model.forge.irEmulation)
+        assertNull(link.launched)
+        assertEquals("Stopped Infrared remote.", model.forge.message)
+    }
+
+    @Test fun irEmulationRejectsMissingOrDifferentSavedRemoteBeforeStartingApp() {
+        connect()
+        val draft = ForgeDraft("Lounge", ForgeType.REMOTE,
+            buttons = listOf("Volume up", "Volume down"))
+        val file = draft.compile()
+        link.files[CatalogApp.IR_REMOTE.path(1)] = byteArrayOf(1)
+        model.forge.open(draft)
+        model.emulateBlueprint()
+        model.confirmBlueprint(requireNotNull(model.forge.review))
+        main.idle()
+        assertNull(link.launched)
+        assertTrue(link.loads.isEmpty())
+        assertTrue(model.forge.error.contains("Save this IR remote on your Flipper first"))
+        link.files[file.path] = ByteArray(file.size) { 'A'.code.toByte() }
+        model.forge.open(draft)
+        model.emulateBlueprint()
+        model.confirmBlueprint(requireNotNull(model.forge.review))
+        main.idle()
+        assertNull(link.launched)
+        assertTrue(link.loads.isEmpty())
+        assertTrue(model.forge.error.contains("differs from this blueprint"))
     }
 
     @Test fun allDeviceChecksAndUtilitiesUseTheSameUsbSession() {
@@ -757,5 +981,312 @@ class UsbLinkTest {
         assertEquals("", model.protocol)
         assertFalse(model.displayBusy)
         assertFalse(model.live)
+    }
+
+    private fun configureGuidedSave() {
+        connect()
+        val config = AgentSettings(Provider.CUSTOM, "fixture", endpoint = "http://127.0.0.1:1/v1")
+        model.save(config) {}
+        var tries = 0
+        while (tries++ < 500 && (model.saving || model.settings.provider != Provider.CUSTOM)) {
+            main.idle()
+            Thread.sleep(5)
+        }
+        assertTrue(model.settings.provider == Provider.CUSTOM)
+    }
+
+    private fun awaitDisplay() {
+        var tries = 0
+        while (tries++ < 500 && model.screen == null) {
+            main.idle()
+            Thread.sleep(5)
+        }
+        assertNotNull(model.screen)
+    }
+
+    private fun awaitLabel(part: String) {
+        var tries = 0
+        while (tries++ < 1000 && (model.screen == null || !model.screenLabel.contains(part))) {
+            main.idle()
+            Thread.sleep(5)
+        }
+        assertNotNull(model.screen)
+        assertTrue("Expected screen label containing '$part', got '${model.screenLabel}'",
+            model.screenLabel.contains(part))
+    }
+
+    private fun awaitIdle() {
+        var tries = 0
+        while (tries++ < 500 && model.pending != null) {
+            main.idle()
+            Thread.sleep(5)
+        }
+        assertNull(model.pending)
+    }
+
+    @Test fun guidedSaveBackCancelsWithoutStartingHelperOrWriting() {
+        configureGuidedSave()
+        val histories = mutableListOf<List<String>>()
+        model.guidedPlanner = { _, history, _, _ ->
+            histories += history.toList()
+            if (history.isEmpty()) TaskUiPlan.SaveNfc else TaskUiPlan.Finish("Nothing written.")
+        }
+        model.converse("Walk me through saving this card.")
+        awaitDisplay()
+        assertEquals(ControlGuide.TASK_MENU, model.screenGuide)
+        assertNull(link.launched)
+        link.key(Key.BACK)
+        awaitIdle()
+        assertNull(link.launched)
+        assertNull(model.screen)
+        assertTrue(link.files.isEmpty())
+        assertTrue(histories[1].any { it.contains("User cancelled saving the card") })
+        assertEquals("Nothing written.", model.messages.last().reply)
+    }
+
+    @Test fun guidedSaveExplicitChoiceReachesHelperCheckWithoutFakeWrite() {
+        configureGuidedSave()
+        val histories = mutableListOf<List<String>>()
+        model.guidedPlanner = { _, history, _, _ ->
+            histories += history.toList()
+            if (history.isEmpty()) TaskUiPlan.SaveNfc else TaskUiPlan.Finish("Save unavailable.")
+        }
+        model.converse("Walk me through saving this card.")
+        awaitDisplay()
+        assertNull(link.launched)
+        link.key(Key.OK)
+        awaitIdle()
+        assertNull(link.launched)
+        assertNull(model.screen)
+        assertTrue(link.files.isEmpty())
+        assertTrue(histories[1].any { it.contains("Card save unavailable") })
+        assertEquals("Save unavailable.", model.messages.last().reply)
+    }
+
+    @Test fun guidedHandshakeBackCancelsWithoutStartingHelperOrWriting() {
+        configureGuidedSave()
+        val histories = mutableListOf<List<String>>()
+        model.guidedPlanner = { _, history, _, _ ->
+            histories += history.toList()
+            if (history.isEmpty()) TaskUiPlan.CaptureHandshake else TaskUiPlan.Finish("Nothing written.")
+        }
+        model.converse("Walk me through capturing a reader handshake.")
+        awaitDisplay()
+        assertEquals(ControlGuide.TASK_MENU, model.screenGuide)
+        assertNull(link.launched)
+        link.key(Key.BACK)
+        awaitIdle()
+        assertNull(link.launched)
+        assertNull(model.screen)
+        assertTrue(link.files.isEmpty())
+        assertTrue(histories[1].any { it.contains("User cancelled saving the reader handshake") })
+        assertEquals("Nothing written.", model.messages.last().reply)
+    }
+
+    @Test fun guidedHandshakeExplicitChoiceReachesHelperCheckWithoutFakeCapture() {
+        configureGuidedSave()
+        val histories = mutableListOf<List<String>>()
+        model.guidedPlanner = { _, history, _, _ ->
+            histories += history.toList()
+            if (history.isEmpty()) TaskUiPlan.CaptureHandshake else TaskUiPlan.Finish("Capture unavailable.")
+        }
+        model.converse("Walk me through capturing a reader handshake.")
+        awaitDisplay()
+        assertNull(link.launched)
+        link.key(Key.OK)
+        awaitIdle()
+        assertNull(link.launched)
+        assertNull(model.screen)
+        assertTrue(link.files.isEmpty())
+        assertTrue(histories[1].any { it.contains("Handshake capture unavailable") })
+        assertEquals("Capture unavailable.", model.messages.last().reply)
+    }
+
+    @Test fun guidedLfFobBackCancelsWithoutStartingHelperOrWriting() {
+        configureGuidedSave()
+        val histories = mutableListOf<List<String>>()
+        model.guidedPlanner = { _, history, _, _ ->
+            histories += history.toList()
+            if (history.isEmpty()) TaskUiPlan.SaveLfFob else TaskUiPlan.Finish("Nothing written.")
+        }
+        model.converse("Walk me through saving a 125 kHz key fob.")
+        awaitDisplay()
+        assertEquals(ControlGuide.TASK_MENU, model.screenGuide)
+        assertNull(link.launched)
+        link.key(Key.BACK)
+        awaitIdle()
+        assertNull(link.launched)
+        assertNull(model.screen)
+        assertTrue(link.files.isEmpty())
+        assertTrue(histories[1].any { it.contains("User cancelled saving the 125 kHz fob") })
+        assertEquals("Nothing written.", model.messages.last().reply)
+    }
+
+    @Test fun guidedLfFobExplicitChoiceReachesHelperCheckWithoutFakeSave() {
+        configureGuidedSave()
+        val histories = mutableListOf<List<String>>()
+        model.guidedPlanner = { _, history, _, _ ->
+            histories += history.toList()
+            if (history.isEmpty()) TaskUiPlan.SaveLfFob else TaskUiPlan.Finish("Save unavailable.")
+        }
+        model.converse("Walk me through saving a 125 kHz key fob.")
+        awaitDisplay()
+        assertNull(link.launched)
+        link.key(Key.OK)
+        awaitIdle()
+        assertNull(link.launched)
+        assertNull(model.screen)
+        assertTrue(link.files.isEmpty())
+        assertTrue(histories[1].any { it.contains("Fob save unavailable") })
+        assertEquals("Save unavailable.", model.messages.last().reply)
+    }
+
+    @Test fun guidedLfFobScanReachesHelperCheckWithoutClaimingDetection() {
+        configureGuidedSave()
+        val histories = mutableListOf<List<String>>()
+        model.guidedPlanner = { _, history, _, _ ->
+            histories += history.toList()
+            if (history.isEmpty()) TaskUiPlan.ScanLfFob else TaskUiPlan.Finish("Scan unavailable.")
+        }
+        model.converse("Walk me through identifying this 125 kHz fob.")
+        awaitIdle()
+        assertNull(link.launched)
+        assertTrue(link.files.isEmpty())
+        assertTrue(histories[1].any { it.contains("Fob scan unavailable") })
+        assertEquals("Scan unavailable.", model.messages.last().reply)
+    }
+
+    @Test fun guidedLfRawBackCancelsWithoutStartingHelperOrWriting() {
+        configureGuidedSave()
+        val histories = mutableListOf<List<String>>()
+        model.guidedPlanner = { _, history, _, _ ->
+            histories += history.toList()
+            if (history.isEmpty()) TaskUiPlan.SaveLfRaw(false) else TaskUiPlan.Finish("Nothing written.")
+        }
+        model.converse("Walk me through capturing a raw 125 kHz fob.")
+        awaitDisplay()
+        assertEquals(ControlGuide.TASK_MENU, model.screenGuide)
+        assertNull(link.launched)
+        link.key(Key.BACK)
+        awaitIdle()
+        assertNull(link.launched)
+        assertNull(model.screen)
+        assertTrue(link.files.isEmpty())
+        assertTrue(histories[1].any { it.contains("User cancelled the raw 125 kHz capture") })
+        assertEquals("Nothing written.", model.messages.last().reply)
+    }
+
+    @Test fun guidedLfRawExplicitChoiceReachesHelperCheckWithoutFakeCapture() {
+        configureGuidedSave()
+        val histories = mutableListOf<List<String>>()
+        model.guidedPlanner = { _, history, _, _ ->
+            histories += history.toList()
+            if (history.isEmpty()) TaskUiPlan.SaveLfRaw(false) else TaskUiPlan.Finish("Capture unavailable.")
+        }
+        model.converse("Walk me through capturing a raw 125 kHz fob.")
+        awaitDisplay()
+        assertNull(link.launched)
+        link.key(Key.OK)
+        awaitIdle()
+        assertNull(link.launched)
+        assertNull(model.screen)
+        assertTrue(link.files.isEmpty())
+        assertTrue(histories[1].any { it.contains("Raw capture unavailable") })
+        assertEquals("Capture unavailable.", model.messages.last().reply)
+    }
+
+    @Test fun guidedLfRawPskExplicitChoiceReachesHelperCheckWithoutFakeCapture() {
+        configureGuidedSave()
+        val histories = mutableListOf<List<String>>()
+        model.guidedPlanner = { _, history, _, _ ->
+            histories += history.toList()
+            if (history.isEmpty()) TaskUiPlan.SaveLfRaw(true) else TaskUiPlan.Finish("PSK capture unavailable.")
+        }
+        model.converse("Walk me through capturing a raw PSK 125 kHz fob.")
+        awaitDisplay()
+        assertNull(link.launched)
+        link.key(Key.OK)
+        awaitIdle()
+        assertNull(link.launched)
+        assertNull(model.screen)
+        assertTrue(link.files.isEmpty())
+        assertTrue(histories[1].any { it.contains("Raw capture unavailable") })
+        assertEquals("PSK capture unavailable.", model.messages.last().reply)
+    }
+
+    @Test fun guidedMultiStepWorkflowChainsScanCancelledSaveAndHandshakeCheck() {
+        configureGuidedSave()
+        val histories = mutableListOf<List<String>>()
+        model.guidedPlanner = { _, history, _, _ ->
+            histories += history.toList()
+            when (histories.size) {
+                1 -> TaskUiPlan.ScanNfc
+                2 -> TaskUiPlan.SaveNfc
+                3 -> TaskUiPlan.CaptureHandshake
+                else -> TaskUiPlan.Finish("Workflow finished.")
+            }
+        }
+        model.converse("Walk me through identifying a card, saving it, then capturing a handshake.")
+        awaitLabel("Save this card?")
+        assertNull(link.launched)
+        // Down selects Cancel, then OK confirms the cancellation without starting the helper.
+        link.key(Key.DOWN)
+        main.idle()
+        link.key(Key.OK)
+        awaitLabel("Save handshake?")
+        assertNull(link.launched)
+        assertTrue(link.files.isEmpty())
+        // OK chooses Save; with the helper absent this may reach only the availability check.
+        link.key(Key.OK)
+        awaitIdle()
+        main.idle()
+        assertEquals(4, histories.size)
+        assertTrue(histories[1].any { it.contains("NFC scan unavailable") })
+        assertTrue(histories[2].any { it.contains("User cancelled saving the card") })
+        assertTrue(histories[3].any { it.contains("Handshake capture unavailable") })
+        assertNull(link.launched)
+        assertNull(model.screen)
+        assertTrue(link.files.isEmpty())
+        assertEquals("Workflow finished.", model.messages.last().reply)
+    }
+
+    @Test fun guidedTaskRateLimitAtStartStopsCleanlyWithHintAndNoDisplayLeftBehind() {
+        configureGuidedSave()
+        var calls = 0
+        model.guidedPlanner = { _, _, _, _ ->
+            calls++
+            throw PlanningFailure("Too many requests. Try again later.")
+        }
+        model.converse("Walk me through identifying an NFC card.")
+        awaitIdle()
+        main.idle()
+        assertEquals(1, calls)
+        assertNull(model.pending)
+        assertNull(model.screen)
+        assertFalse(model.displayBusy)
+        assertTrue(link.files.isEmpty())
+        assertTrue(link.screensStopped >= 1)
+        assertEquals("Too many requests. Try again later.", model.messages.last().reply)
+    }
+
+    @Test fun guidedTaskRateLimitMidwayStopsCleanlyAndRetainsScanFeedback() {
+        configureGuidedSave()
+        val histories = mutableListOf<List<String>>()
+        model.guidedPlanner = { _, history, _, _ ->
+            histories += history.toList()
+            if (histories.size == 1) TaskUiPlan.ScanNfc
+            else throw PlanningFailure("Too many requests. Try again later.")
+        }
+        model.converse("Walk me through identifying an NFC card.")
+        awaitIdle()
+        main.idle()
+        assertEquals(2, histories.size)
+        assertTrue(histories[1].any { it.contains("NFC scan unavailable") })
+        assertNull(model.pending)
+        assertNull(model.screen)
+        assertFalse(model.displayBusy)
+        assertTrue(link.files.isEmpty())
+        assertTrue(link.screensStopped >= 1)
+        assertEquals("Too many requests. Try again later.", model.messages.last().reply)
     }
 }

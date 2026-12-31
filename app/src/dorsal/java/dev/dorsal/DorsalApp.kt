@@ -437,12 +437,9 @@ private fun DevicePage(model: DorsalModel, scan: () -> Unit, usb: () -> Unit, le
                 Spacer(Modifier.height(8.dp))
                 Text(model.notice.ifBlank {
                     if (model.isUsb) "Connect your Flipper with a USB data cable and allow access in Android."
-                    else "On your Flipper, open Settings → Bluetooth and turn it on. Close any other Flipper apps."
+                    else "Turn on Bluetooth on your Flipper. Close other Flipper apps."
                 },
                     Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = detail)
-                if (!model.isUsb && (model.scanning || (!model.connecting && model.devices.isEmpty() && model.remedy == Remedy.NONE)))
-                    Text("On Momentum, look for the custom name you set on your Flipper.", Modifier.padding(top = 10.dp),
-                        color = detail, fontSize = 14.sp, lineHeight = 20.sp)
                 if (model.connecting || model.scanning) LinearProgressIndicator(
                     Modifier.fillMaxWidth().padding(top = 20.dp), color = accent, trackColor = mist)
             }

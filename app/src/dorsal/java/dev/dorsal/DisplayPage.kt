@@ -22,6 +22,8 @@ private fun ControlGuide.okAction(demo: Boolean) = when (this) {
     ControlGuide.FILE_MENU, ControlGuide.FILE_RESULT -> "review the file"
     ControlGuide.FILE_REVIEW -> if (demo) "simulate sending the file" else "save the file to the SD card"
     ControlGuide.RESULT, ControlGuide.PAGES -> "repeat"
+    ControlGuide.TASK_MENU, ControlGuide.TASK_MESSAGE, ControlGuide.TASK_CHECKLIST -> "continue"
+    ControlGuide.BLANK -> "wait"
 }
 
 private fun ControlGuide.instructions(demo: Boolean): String {
@@ -33,6 +35,10 @@ private fun ControlGuide.instructions(demo: Boolean): String {
         ControlGuide.FILE_REVIEW -> "Press OK to $action or Back to cancel."
         ControlGuide.PAGES -> "Use Up or Down to change pages. Press OK to repeat or Back for the menu."
         ControlGuide.RESULT, ControlGuide.FILE_RESULT -> "Press OK to $action or Back for the menu."
+        ControlGuide.TASK_MENU -> "Pick an answer with Up or Down on your Flipper, then press OK. Press Back to stop."
+        ControlGuide.TASK_MESSAGE -> "Follow this step on your Flipper. Press OK when you're ready, or Back to stop."
+        ControlGuide.TASK_CHECKLIST -> "Review the steps on your Flipper. Press OK when you're ready, or Back to stop."
+        ControlGuide.BLANK -> "Your Flipper is ready. Please wait for the next step."
     }
 }
 
@@ -54,7 +60,8 @@ internal fun DisplayPage(model: DorsalModel, home: () -> Unit) {
         } else {
             Text(if (model.demo) "Demo · sample data" else "On your Flipper", fontWeight = FontWeight.SemiBold)
             val guide = model.screenGuide
-            val hint = if (model.displayBusy) "Press Back to return to the menu." else guide.instructions(model.demo)
+            val hint = if (model.taskUiActive && model.displayBusy) "Waiting for the next step. Press Back on your Flipper to stop."
+                else if (model.displayBusy) "Press Back to return to the menu." else guide.instructions(model.demo)
             // Announce the reading and its available controls together, once.
             ScreenPixels(frame, "${model.screenLabel.trimEnd('.')}. $hint")
             Text(hint, Modifier.fillMaxWidth().clearAndSetSemantics { }, color = detail)

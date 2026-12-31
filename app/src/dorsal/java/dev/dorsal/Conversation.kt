@@ -19,23 +19,34 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import dev.dorsal.agent.ChatImage
 import dev.dorsal.agent.Task
 import dev.dorsal.agent.localShortcut
 import dev.dorsal.agent.Provider
+import dev.dorsal.wire.TaskScreen
+import dev.dorsal.wire.TaskStepState
 
 @Composable
 internal fun ActionApprovalDialog(model: DorsalModel) {
     val proposal = model.actionProposal ?: return
     AlertDialog(
         onDismissRequest = { model.denyAction(proposal) },
-        title = { Text("Run ${proposal.task.title}?") },
+        title = { Text("Run ${proposal.title}?") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(proposal.task.description)
+                Text(proposal.description)
                 Text(if (proposal.demo) "Demo only. Nothing will happen on your phone or Flipper."
                     else "Nothing runs until you approve this action.")
             }
@@ -61,12 +72,31 @@ internal fun ColumnScope.Conversation(model: DorsalModel, deviceDraft: String, e
     val pending = model.pending
     val canSend = if (conversational) model.canConverse else model.canSubmit
     val messages = model.messages
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var photo by remember { mutableStateOf<ChatImage?>(null) }
+    var photoBusy by remember { mutableStateOf(false) }
+    var photoError by remember { mutableStateOf("") }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            photoBusy = true
+            photoError = ""
+            scope.launch {
+                val result = withContext(Dispatchers.IO) { runCatching { readChatPhoto(context, uri) }.getOrNull() }
+                photoBusy = false
+                if (result != null) photo = result else photoError = "Couldn’t add that photo. Try a smaller image."
+            }
+        }
+    }
     fun submit() {
-        val text = draft
+        val attached = if (conversational) photo else null
+        val text = draft.trim().ifEmpty { if (attached != null) "Please look at this photo and help me identify it." else "" }
         if (text.isBlank() || !canSend) return
         if (conversational) {
             editDevice("")
-            model.converse(text)
+            photo = null
+            photoError = ""
+            model.converse(text, attached)
         } else if (asksForForge(text)) {
             if (model.forge.busy) return
             editDevice("")
@@ -92,9 +122,10 @@ internal fun ColumnScope.Conversation(model: DorsalModel, deviceDraft: String, e
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val short = windowHeight < 440.dp
     val dense = short || windowHeight / LocalDensity.current.fontScale < 500.dp
-    if (!conversational && !typing && !dense && (model.screen != null || model.displayBusy || (hasChat && model.supportsDisplay))) {
+    if (!typing && !dense && (model.screen != null || model.displayBusy || (!conversational && hasChat && model.supportsDisplay))) {
         Group(Modifier.padding(bottom = 8.dp)) {
             Option(Glyph.Flipper, when {
+                model.taskUiActive -> "View Flipper step"
                 model.screen != null -> "Flipper controls"
                 model.displayBusy -> "Opening controls…"
                 else -> "Use Flipper controls"
@@ -110,15 +141,20 @@ internal fun ColumnScope.Conversation(model: DorsalModel, deviceDraft: String, e
                 item("waiting") {
                     Question(prompt)
                     Spacer(Modifier.height(12.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = accent)
-                        Spacer(Modifier.width(8.dp))
-                        Text(model.activity.ifBlank { "Checking…" },
-                            Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = detail)
+                    val screen = model.taskUiScreen
+                    if (screen != null && !model.displayBusy) {
+                        AgentPrompt(screen)
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = accent)
+                            Spacer(Modifier.width(8.dp))
+                            Text(model.activity.ifBlank { "Checking…" },
+                                Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = detail)
+                        }
                     }
                     if (model.partialReply.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
-                        Text(model.partialReply)
+                        Text(renderedMarkdown(model.partialReply))
                     }
                 }
             }
@@ -182,13 +218,37 @@ internal fun ColumnScope.Conversation(model: DorsalModel, deviceDraft: String, e
             }
         }
         if (conversational) Text(
-            if (textAvailable) "Sends to ${model.settings.provider.title} with recent model turns, never tool results."
+            if (textAvailable) "Sends recent model turns to ${model.settings.provider.title}. Tool results stay local."
             else "Set up a model provider to continue.", fontSize = 13.sp, color = detail)
     }
     if (notice != null) Text(notice, Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
         fontSize = 13.sp, lineHeight = 17.sp, color = accent)
+    if (conversational && (photo != null || photoBusy || photoError.isNotBlank())) {
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            when {
+                photoBusy -> {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = accent)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Preparing photo…", color = detail, fontSize = 13.sp)
+                }
+                photo != null -> {
+                    Text("Photo attached. Sent once; not saved in chat history.",
+                        Modifier.weight(1f), color = detail, fontSize = 13.sp)
+                    FrostButton({ photo = null }) { Text("Remove") }
+                }
+                else -> Text(photoError, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+            }
+        }
+    }
     Row(Modifier.fillMaxWidth().padding(top = if (dense) 4.dp else 8.dp, bottom = if (dense) 4.dp else 12.dp),
         verticalAlignment = Alignment.Bottom) {
+        if (conversational && textAvailable) {
+            Round(Glyph.Photo, "Add photo", {
+                photoError = ""
+                picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }, enabled = model.pending == null && !photoBusy)
+            Spacer(Modifier.width(8.dp))
+        }
         if (model.live) {
             Round(Glyph.Plus, "Choose a tool", tools, enabled = model.canSubmit)
             Spacer(Modifier.width(8.dp))
@@ -218,9 +278,55 @@ internal fun ColumnScope.Conversation(model: DorsalModel, deviceDraft: String, e
             if (canStop) Round(Glyph.Stop, "Stop question", model::cancelQuestion, filled = true)
             else Round(Glyph.Arrow, if (conversational && textAvailable) "Send to ${model.settings.provider.title}" else "Send",
                 ::submit, filled = true,
-                enabled = draft.isNotBlank() && canSend &&
+                enabled = (draft.isNotBlank() || (conversational && photo != null)) && canSend &&
                     (conversational || !(model.forge.busy && asksForForge(draft))))
         }
+    }
+}
+
+/** Phone-side prompt card; it disappears as soon as the Flipper choice is received. */
+@Composable
+private fun AgentPrompt(screen: TaskScreen) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+        Dolphin(32.dp)
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f).background(glass, RoundedCornerShape(22.dp, 22.dp, 22.dp, 6.dp))
+            .padding(horizontal = 16.dp, vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Mark(Glyph.Flipper, accent, 16.dp)
+                Spacer(Modifier.width(6.dp))
+                Text("Continue on Flipper", color = accent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(screen.title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Spacer(Modifier.height(4.dp))
+            when {
+                screen.isMenu -> screen.choices.forEach { Text("• $it", fontSize = 14.sp) }
+                screen.isChecklist -> screen.steps.forEach { step ->
+                    val mark = when (step.state) {
+                        TaskStepState.DONE -> "✓"
+                        TaskStepState.ACTIVE -> "→"
+                        TaskStepState.PENDING -> "○"
+                    }
+                    Text("$mark ${step.label}", color = if (step.state == TaskStepState.ACTIVE) accent else ink, fontSize = 14.sp)
+                }
+                else -> screen.lines.forEach { Text(it, fontSize = 14.sp) }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(screen.guidance, color = detail, fontSize = 13.sp, lineHeight = 18.sp)
+        }
+    }
+}
+
+@Composable
+private fun renderedMarkdown(source: String): AnnotatedString {
+    val scheme = MaterialTheme.colorScheme
+    return remember(source, scheme) {
+        markdownAnnotated(source,
+            codeBackground = scheme.surfaceVariant.copy(alpha = .65f),
+            codeColor = scheme.onSurfaceVariant,
+            linkColor = scheme.tertiary,
+            quoteColor = scheme.onSurfaceVariant)
     }
 }
 
@@ -244,7 +350,9 @@ internal fun ChatTurn(model: DorsalModel, item: Exchange, modifier: Modifier = M
         Row(verticalAlignment = Alignment.Bottom) {
             Dolphin(32.dp)
             Spacer(Modifier.width(8.dp))
-            Text(model.displayChatText(item.reply), Modifier.weight(1f, fill = false).background(glass, RoundedCornerShape(22.dp,22.dp,22.dp,6.dp))
+            val reply = model.displayChatText(item.reply)
+            Text(if (item.modelReply) renderedMarkdown(reply) else AnnotatedString(reply),
+                Modifier.weight(1f, fill = false).background(glass, RoundedCornerShape(22.dp,22.dp,22.dp,6.dp))
                 .padding(horizontal = 16.dp, vertical = if (windowHeight < 440.dp) 8.dp else 12.dp)
                 .semantics {
                     if (!archived && item.id == model.messages.lastOrNull()?.id) liveRegion = LiveRegionMode.Polite

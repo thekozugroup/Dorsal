@@ -125,7 +125,8 @@ class ActionApprovalTest {
             await { model.pending == null }
             val request = requireNotNull(server.takeRequest(2, TimeUnit.SECONDS))
             val messages = JSONObject(request.body.readUtf8()).getJSONArray("messages")
-            return (0 until messages.length()).map { messages.getJSONObject(it).getString("content") }
+            return (0 until messages.length()).filter { messages.getJSONObject(it).optString("role") != "system" }
+                .map { messages.getJSONObject(it).getString("content") }
         }
         assertEquals(listOf("Hello"), send("Hello"))
         model.ask("Battery", listOf(Task.BATTERY))
@@ -161,6 +162,59 @@ class ActionApprovalTest {
         assertFalse(model.textPending)
         assertEquals("Stopped", model.messages.single().reply)
         assertTrue(model.messages.single().modelReply)
+    }
+
+    @Test fun contextRejectionRetriesOnceAndKeepsOnlyAcceptedContext() {
+        saveSettings(AgentSettings(Provider.CUSTOM, "fixture-model", endpoint = "http://127.0.0.1:${server.port}/v1"))
+        fun reply(text: String) = MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+            "data: {\"choices\":[{\"delta\":{\"content\":${JSONObject.quote(text)}}}]}\n\ndata: [DONE]\n\n")
+        fun contents(): List<String> {
+            val body = requireNotNull(server.takeRequest(2, TimeUnit.SECONDS)).body.readUtf8()
+            val messages = JSONObject(body).getJSONArray("messages")
+            return (0 until messages.length()).filter { messages.getJSONObject(it).optString("role") != "system" }
+                .map { messages.getJSONObject(it).getString("content") }
+        }
+        server.enqueue(reply("Earlier answer"))
+        model.converse("Earlier question")
+        await { model.pending == null }
+        assertEquals(listOf("Earlier question"), contents())
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"code":"context_length_exceeded"}}"""))
+        server.enqueue(reply("Recovered answer"))
+        model.converse("Retry question")
+        await { model.pending == null }
+        assertEquals(listOf("Earlier question", "Earlier answer", "Retry question"), contents())
+        assertEquals(listOf("Retry question"), contents())
+        assertEquals(listOf("Earlier answer", "Recovered answer"), model.messages.map { it.reply })
+        server.enqueue(reply("Final answer"))
+        model.converse("Follow-up")
+        await { model.pending == null }
+        assertEquals(listOf("Retry question", "Recovered answer", "Follow-up"), contents())
+        server.enqueue(MockResponse().setResponseCode(413))
+        server.enqueue(MockResponse().setResponseCode(413))
+        model.converse("Try again")
+        await { model.pending == null }
+        assertTrue(model.messages.last().reply.startsWith("Model context limit reached."))
+        assertEquals(6, server.requestCount)
+    }
+
+    @Test fun multibyteContextDropsTheWholeTurnAndDoesNotRetryWithoutHistory() {
+        saveSettings(AgentSettings(Provider.CUSTOM, "fixture-model", endpoint = "http://127.0.0.1:${server.port}/v1"))
+        val large = "界".repeat(2_800)
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+            "data: {\"choices\":[{\"delta\":{\"content\":${JSONObject.quote(large)}}}]}\n\ndata: [DONE]\n\n"))
+        model.converse("Earlier")
+        await { model.pending == null }
+        assertEquals(large, model.messages.single().reply)
+        assertNotNull(server.takeRequest(2, TimeUnit.SECONDS))
+        server.enqueue(MockResponse().setResponseCode(413))
+        model.converse("Current question")
+        await { model.pending == null }
+        val body = requireNotNull(server.takeRequest(2, TimeUnit.SECONDS)).body.readUtf8()
+        val messages = JSONObject(body).getJSONArray("messages")
+        assertEquals(2, messages.length())
+        assertEquals("system", messages.getJSONObject(0).getString("role"))
+        assertEquals("Current question", messages.getJSONObject(1).getString("content"))
+        assertEquals(2, server.requestCount)
     }
 
     @Test fun pairingDuringTextConversationDoesNotDiscardTheReply() {
